@@ -434,7 +434,8 @@ local function RangeRecipe(item)
   end
 end
 ns.On("CHAT_MSG_LOOT", function(_, msg)
-  if type(msg) ~= "string" then return end
+  -- (28.11.2026, Guildon diag) a secret string has type "string" but must not be matched
+  if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
   local link, n = Created(msg)
   local item = link and tonumber(link:match("item:(%d+)"))
   if item and n then Cr.CountCreated(item, n) end -- (16.11.2026) every recipe's real yield

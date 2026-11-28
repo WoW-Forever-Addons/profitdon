@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.59
+- Beutemeldungen: Liefert das Spiel eine Beutemeldung als geschützten Text, den Addons nicht lesen dürfen, überspringt Profitdon sie jetzt, statt einen Fehler auszulösen.
+
 ## 0.2.58
 - Abklingzeiten: Die Meldung "Abklingzeit vorbei" beim Einloggen prüft jetzt erst im Spiel, ob die Abklingzeit des eigenen Charakters wirklich vorbei ist. Wer an einem anderen PC hergestellt hat, bekam bisher eine falsche Meldung.
 
