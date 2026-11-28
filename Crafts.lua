@@ -860,7 +860,48 @@ function Cr.ReadyNote()
   table.sort(out)
   return #out > 0 and ("Abklingzeit vorbei: " .. table.concat(out, ", ")) or nil
 end
-ns.On("PLAYER_LOGIN", function() ns.After(10, function() local t = Cr.ReadyNote() if t then ns.Print(t) end end) end)
+-- (Daniel 28.11.2026: "abklingzeit stimmt nicht sooo ganz", the note said Arcanite Bar was ready with 1 day 1 hour left:
+-- transmuted on the laptop, the desktop only knew the end before that) the stored ends are per PC. Before the note the
+-- game is asked for this character's cooldowns without the profession window (C_Spell.GetSpellCooldown, else
+-- GetSpellCooldown): one still running gets its real end. A start in the future is the client's wrap of long cooldowns
+-- (2^32 ms). Other characters' ends cannot be checked from here.
+function Cr.CheckCooldowns()
+  if not ns.db then return end
+  local c = Mine()
+  local issecret = issecretvalue or function() return false end
+  local function left(spell)
+    local start, dur
+    if C_Spell and C_Spell.GetSpellCooldown then
+      local sc = ns.Call(C_Spell.GetSpellCooldown, spell)
+      if type(sc) == "table" and not issecret(sc.startTime) and not issecret(sc.duration) then start, dur = tonumber(sc.startTime), tonumber(sc.duration) end
+    elseif GetSpellCooldown then
+      start, dur = ns.Call(GetSpellCooldown, spell)
+      start, dur = not issecret(start) and tonumber(start), not issecret(dur) and tonumber(dur)
+    end
+    if not (start and dur and dur >= 60) then return nil end
+    local now = GetTime()
+    if start > now + 1 then start = start - 4294967.296 end
+    local l = start + dur - now
+    return l > 0 and l <= dur and l or nil
+  end
+  local seen = {}
+  local function check(spell)
+    if seen[spell] then return end
+    seen[spell] = true
+    local known = type(c.cd) == "table" and c.cd[spell] or type(c.known) == "table" and c.known[spell]
+    local l = known and left(spell)
+    if l then
+      c.cd = type(c.cd) == "table" and c.cd or {}
+      c.cd[spell] = time() + math.floor(l + 0.5)
+    end
+  end
+  local list = {}
+  for spell in pairs(type(c.cd) == "table" and c.cd or {}) do list[#list + 1] = spell end
+  for spell in pairs(ns.CRAFT_CD or {}) do list[#list + 1] = spell end
+  for spell in pairs(ns.db.craftCD or {}) do list[#list + 1] = spell end
+  for _, spell in ipairs(list) do check(spell) end
+end
+ns.On("PLAYER_LOGIN", function() ns.After(10, function() Cr.CheckCooldowns() local t = Cr.ReadyNote() if t then ns.Print(t) end end) end)
 -- this character has learned the recipe (the rows say when a step on the way is only assumed, Berufe)
 function Cr.IKnow(spell) return Mine().known[spell] and true or false end
 

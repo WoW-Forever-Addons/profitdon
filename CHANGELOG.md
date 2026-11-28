@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.58
+- Abklingzeiten: Die Meldung "Abklingzeit vorbei" beim Einloggen prüft jetzt erst im Spiel, ob die Abklingzeit des eigenen Charakters wirklich vorbei ist. Wer an einem anderen PC hergestellt hat, bekam bisher eine falsche Meldung.
+
 ## 0.2.57
 - Herstellen, Berufe, Entzaubern: Solange eine Liste neu gerechnet wird (nach einem Vollscan, neuen Live-Angeboten oder Taschen), steht oben neben der Suche die gelbe Marke "Rechnet neu ...". Bis dahin zeigt die Liste den letzten Stand, danach sortiert sie sich neu.
 
