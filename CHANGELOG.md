@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.60
+- Daten: Rezepte, Lernstufen, Händlerpreise, Schreiben (Writs) und Startpreise neu aus den aktuellen Spieldaten (ForeverDB 0.79.0, ATT, Aufnahmen der Spieler vom 01.12.).
+
 ## 0.2.59
 - Beutemeldungen: Liefert das Spiel eine Beutemeldung als geschützten Text, den Addons nicht lesen dürfen, überspringt Profitdon sie jetzt, statt einen Fehler auszulösen.
 
