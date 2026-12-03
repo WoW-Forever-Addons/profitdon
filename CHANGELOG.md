@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.61
+- Daten: Rezepte, Lernstufen, Händlerpreise, Schreiben (Writs) und Startpreise neu aus den aktuellen Spieldaten (ForeverDB 0.81.1, ATT, Aufnahmen der Spieler vom 02.12.).
+
 ## 0.2.60
 - Daten: Rezepte, Lernstufen, Händlerpreise, Schreiben (Writs) und Startpreise neu aus den aktuellen Spieldaten (ForeverDB 0.79.0, ATT, Aufnahmen der Spieler vom 01.12.).
 
