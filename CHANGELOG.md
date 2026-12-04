@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.62
+- Die Marke "Rechnet neu ..." steht jetzt links vor allen Knöpfen der Leiste, in größerer Schrift und leicht pulsierend, damit sie nicht mehr untergeht.
+
 ## 0.2.61
 - Daten: Rezepte, Lernstufen, Händlerpreise, Schreiben (Writs) und Startpreise neu aus den aktuellen Spieldaten (ForeverDB 0.81.1, ATT, Aufnahmen der Spieler vom 02.12.).
 

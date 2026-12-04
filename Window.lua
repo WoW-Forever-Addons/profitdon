@@ -1668,7 +1668,6 @@ local function Place()
     { W.pscan, 110, (tab == "skill" or PROF_MODE[tab]) and true or false },
     { W.all, W.all.w, craftish },
     { W.search, 150, craftish },
-    { W.calc, W.calc:GetWidth(), craftish and listCalc },
     { W.sChar, 120, tab == "skill" },
     { W.sProf, 130, tab == "skill" },
     { W.pProf, 150, PROF_MODE[tab] and true or false },
@@ -1680,6 +1679,8 @@ local function Place()
     { W.favCraft, W.favCraft.w, tab == "crates" },
     { W.listEdit, 90, LISTKEY[tab] ~= nil },
     { W.ahBlizz, 110, ahBtn },
+    -- (Daniel 04.12.2026, Bild: "geht ja fast unter. Das kann ruhig links daneben") the mark left of all controls
+    { W.calc, W.calc:GetWidth(), craftish and listCalc },
     -- one row only (the kit's look, Kaufen, Verkaufen): the marks stand left of the controls
     { W.perks, W.perks.w, not two },
   }, { y = cy })
@@ -2134,6 +2135,16 @@ local function BuildWith()
   W.bar = UI.ActionBar(lp)
   W.calc = UI.Pill(lp, "Rechnet neu ...", "warn")
   W.calc:SetHeight(S.buttonSmall or W.calc:GetHeight())
+  -- (Daniel 04.12.2026: "ruhig größer, prägnanter") the big font of the look, wider, and it breathes while it is shown
+  local calcFont = W.blizz and _G.GameFontNormalLarge or Kit.Font("title")
+  if calcFont then ns.Call(W.calc.text.SetFontObject, W.calc.text, calcFont) end
+  W.calc:SetPill("Rechnet neu ...", "warn")
+  W.calc:SetWidth(Kit.TextWidth(W.calc.text) + 28)
+  local calcT = 0
+  W.calc:SetScript("OnUpdate", function(self, dt)
+    calcT = calcT + (tonumber(dt) or 0)
+    self:SetAlpha(0.75 + 0.25 * math.cos(calcT * 4))
+  end)
   W.calc:EnableMouse(true)
   W.calc:SetScript("OnEnter", function(self) Kit.Tooltip(self, "Rechnet neu", { "Neue Preise (Vollscan, Live-Angebote) oder neue Taschen: die Liste wird neu gerechnet.",
     "Bis dahin steht der letzte Stand da; ist die Rechnung fertig, sortiert sie sich neu und die Marke verschwindet." }) end)
