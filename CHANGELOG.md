@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.64
+- Verkaufen: Ware, die ein Händler ohne Grenze teurer verkauft, als das AH zahlt (Schwarzer Lotus und Arkankristall bei Mister Graphed), steht wieder in der Liste.
+
 ## 0.2.63
 - Writs und Favor-Kisten: die angeklickte Zeile bleibt markiert, auch wenn die Maus weiterzieht.
 

@@ -157,7 +157,10 @@ local function Build()
             -- (25.11.2026, Daniel: "wieso kann ich die seiten nicht verkaufen", the Green Hills of Stranglethorn pages)
             -- quest items too: the price comes from the AH, so the AH trades them; without a price they stay out
             local other = not want[id]
-            local ok = not other or (unit and not (P.VendorBuy and P.VendorBuy(id, true)))
+            -- (Daniel 05.12.2026, Bild: "warum wird der lotus nicht angezeigt") Mister Graphed sells Black Lotus and Arcane
+            -- Crystal without limit at 50g, the AH pays 14g: out only when the vendor sells it at the AH price or below
+            local vu = P.VendorUnit and P.VendorUnit(id)
+            local ok = not other or (unit and not (vu and vu <= unit))
             if ok then
               e = { id = id, count = 0, bag = bag, slot = slot, sell = P.Sell(id) or 0, unit = unit, quality = q,
                 made = products[id] and true or nil, other = other or nil }
