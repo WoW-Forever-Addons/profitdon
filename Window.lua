@@ -520,7 +520,15 @@ ns.WindowListCalc = function() return listCalc end -- (tests)
 local function Rows()
   local out, B, Cr, DE = {}, ns.BuyState, ns.Crafts, ns.DE
   listCalc = false
-  local function sel(e) return (B.entry == e and KIND[tab] == B.kind) or (Cr.sel and e and Cr.sel.r == e.r and Cr.sel.mode == e.mode) end
+  -- (Daniel 05.12.2026: "wenn ich etwas angeklickt habe, und mit der maus weggehe ist es nicht mehr markiert") writs and
+  -- favor crates are built anew on every draw (Wr.Rows, F.Rows): the chosen one is found again by its key
+  local FRESH = { writ = "quest", crate = "id" }
+  local function sel(e)
+    if B.entry == e and KIND[tab] == B.kind then return true end
+    local k = FRESH[B.kind or ""]
+    if k and e and B.entry and KIND[tab] == B.kind and e[k] ~= nil and B.entry[k] == e[k] then return true end
+    return (Cr.sel and e and Cr.sel.r == e.r and Cr.sel.mode == e.mode) or false
+  end
   if PROF_MODE[tab] then
     local mode, prof = PROF_MODE[tab], Cr.ViewProf()
     if not prof then out[1] = { kind = "note", text = "Keine Rezeptdaten." } return out end

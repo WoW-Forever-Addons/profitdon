@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.63
+- Writs und Favor-Kisten: die angeklickte Zeile bleibt markiert, auch wenn die Maus weiterzieht.
+
 ## 0.2.62
 - Die Marke "Rechnet neu ..." steht jetzt links vor allen Knöpfen der Leiste, in größerer Schrift und leicht pulsierend, damit sie nicht mehr untergeht.
 
