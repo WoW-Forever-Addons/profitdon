@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.65
+- Daten: Preise, Rezepte, Lernstufen und Händlerware aus der Datenrunde vom 05.12.
+
 ## 0.2.64
 - Verkaufen: Ware, die ein Händler ohne Grenze teurer verkauft, als das AH zahlt (Schwarzer Lotus und Arkankristall bei Mister Graphed), steht wieder in der Liste.
 
