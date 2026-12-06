@@ -275,6 +275,41 @@ local function TipName(link)
   local line = ok and type(data) == "table" and type(data.lines) == "table" and data.lines[1]
   return type(line) == "table" and line.leftText or nil
 end
+-- (06.12.2026, Daniel with a picture: "Commander's Armor of Defense" still only armor, "tooltip spinnt noch immer") Forever's
+-- item key carries another number than the link: the link names the suffix as a bonus ID of its own, one per suffix name
+-- whatever the item and level (seen in the saved links: 12723 the Gorilla, 12724 the Falcon, 12726 the Wolf, 12732 Strength,
+-- 12745 the Sorcerer, 12751 the Bandit, 12752 the Beast, 12753 the Champion, 12755 the Knight on levels 51 to 58).
+-- So: the bonus ID of a suffix name, learned from search results and from a probe of the bonus IDs around them, kept for
+-- the account (ProfitdonDB.suffixBonus["of Defense"] = 12xxx).
+local function SuffixBonus()
+  if type(ProfitdonDB) ~= "table" then return {} end
+  ProfitdonDB.suffixBonus = type(ProfitdonDB.suffixBonus) == "table" and ProfitdonDB.suffixBonus or {}
+  return ProfitdonDB.suffixBonus
+end
+-- "of Defense" from the variant's name (the base item's name in front, else the last " of ...")
+local function SuffixOf(id, name)
+  if type(name) ~= "string" then return nil end
+  local GI = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  local base
+  if GI then local ok, n = pcall(GI, id) base = ok and n or nil end
+  if type(base) == "string" and base ~= "" and name:sub(1, #base + 1) == base .. " " and #name > #base + 1 then
+    return name:sub(#base + 2)
+  end
+  return name:match(".* (of .+)$")
+end
+function ns.LearnSuffixLink(link)
+  if type(link) ~= "string" then return end
+  local body = link:match("item:([^|]+)")
+  if not body then return end
+  local f = {}
+  for v in (body .. ":"):gmatch("([^:]*):") do f[#f + 1] = v end
+  local id, nb, b = tonumber(f[1] or ""), tonumber(f[13] or "") or 0, tonumber(f[14] or "")
+  if not id or nb ~= 1 or not b then return end
+  local suf = SuffixOf(id, ns.LinkName and ns.LinkName(link))
+  if suf then SuffixBonus()[suf] = b end
+end
+local PROBE = { { 12700, 12800 }, { 12600, 12699 }, { 12801, 13000 } }
+local probeMiss = {} -- suffix names the probe did not find this session
 local function GuessLink(key, k)
   local g = guessed[k]
   if g ~= nil then return g or nil end
@@ -283,10 +318,37 @@ local function GuessLink(key, k)
   local info = ns.AH and ns.AH.GetItemKeyInfo and ns.Call(ns.AH.GetItemKeyInfo, key)
   local name = type(info) == "table" and info.itemName
   if type(name) ~= "string" or name == "" then return nil end -- not kept: the name comes later
-  for _, link in ipairs({ ("item:%d::::::::::::1:%d"):format(id, s), ("item:%d::::::%d"):format(id, s), ("item:%d::::::%d"):format(id, -s) }) do
+  local function Try(link)
     local tn = TipName(link)
     if tn == nil then return nil end -- the game does not know it yet: ask again next time
-    if tn == name then guessed[k] = link return link end
+    if tn == name then guessed[k] = link return true end
+    return false
+  end
+  local BL = "item:%d::::::::::::1:%d"
+  local suf = SuffixOf(id, name)
+  local known = suf and SuffixBonus()[suf]
+  if known then
+    local r = Try(BL:format(id, known))
+    if r == nil then return nil end
+    if r then return guessed[k] end
+  end
+  for _, link in ipairs({ BL:format(id, s), ("item:%d::::::%d"):format(id, s), ("item:%d::::::%d"):format(id, -s) }) do
+    local r = Try(link)
+    if r == nil then return nil end
+    if r then return guessed[k] end
+  end
+  if suf and not probeMiss[suf] then
+    for _, span in ipairs(PROBE) do
+      for b = span[1], span[2] do
+        if b ~= known then
+          local r = Try(BL:format(id, b))
+          if r == nil then return nil end
+          if r then SuffixBonus()[suf] = b return guessed[k] end
+        end
+      end
+    end
+    probeMiss[suf] = true
+    if ns.Fact then ns.Fact("suffixMiss", tostring(id) .. " " .. name .. " / " .. tostring(s)) end
   end
   guessed[k] = false
   return nil
@@ -312,7 +374,10 @@ local function PlanItem()
   local ahOffers, ownOffers = {}, {}
   for i = 1, math.min(n, 200) do
     local r = ns.Call(ns.AH.GetItemSearchResultInfo, B.key, i)
-    if i == 1 and type(r) == "table" and type(r.itemLink) == "string" and KeyStr(B.key) then ns.keyLinks[KeyStr(B.key)] = r.itemLink end
+    if i == 1 and type(r) == "table" and type(r.itemLink) == "string" and KeyStr(B.key) then
+      ns.keyLinks[KeyStr(B.key)] = r.itemLink
+      ns.LearnSuffixLink(r.itemLink)
+    end
     local price = type(r) == "table" and not r.containsOwnerItem and ns.Num(r.auctionID) and ns.Num(r.buyoutAmount)
     if price and price > 0 and (not low or price < low) then low = price end
     -- (24.11.2026) the player's own auctions, for the price list of the page Kaufen

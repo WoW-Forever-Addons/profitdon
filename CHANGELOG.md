@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.66
+- Kaufen: der Tooltip von Ausrüstung mit Zufallsbonus ("of Defense", "of the Bear" ...) zeigt jetzt die Werte der Variante schon vor dem Anklicken, nicht mehr nur Rüstung und "Items in this group may vary".
+
 ## 0.2.65
 - Daten: Preise, Rezepte, Lernstufen und Händlerware aus der Datenrunde vom 05.12.
 
