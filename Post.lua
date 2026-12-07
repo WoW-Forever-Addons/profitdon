@@ -54,6 +54,10 @@ function ns.LinkName(link) return type(link) == "string" and link:match("|h%[(.-
 --   vendor  the vendor pays more (or the gain is under the options sellMinGain / sellMinPct): shown dimmed, a right click
 --           puts it on the sell list at the merchant
 --   noprice mats and products without a scan price yet: the click searches live
+--   de      (Daniel 07.12.2026, Bild Shadowcraft Bracers: "wieso boe setteile nicht im verkaufenfenster?", chosen "Gedimmt in
+--           Verkaufen zeigen") unbound gear the bag button disenchants because its mats bring more than the AH after the
+--           cut (or the AH has no price): shown dimmed, it can still be posted; the button keeps disenchanting it. Not
+--           with deAlways or for pieces bought to disenchant (deBuys): there disenchanting was chosen on purpose.
 -- Left out: bound, locked, quest items, grey ones except armour and weapons, what is sold by a vendor without limit.
 -- (Daniel 17.11.2026: "Graues Rüstungen und Waffen könnten eventuell für Transmog später interessant sein"; chosen: in
 -- Verkaufen and kept from the merchant button) grey armour and weapons with a price count as other ware: Forever's
@@ -63,9 +67,10 @@ function ns.LinkName(link) return type(link) == "string" and link:match("|h%[(.-
 -- The list is kept until the bags, the options, the scan or a searched price change (ns.SellDirty): the window asked for
 -- it several times per redraw, each a walk over all bags.
 ---------------------------------------------------------------------------
-ns.SELL_SECTIONS = { "made", "ah", "vendor", "noprice" }
-ns.SELL_SECTION_NAME = { made = "Hergestellt", ah = "AH lohnt", vendor = "Händler zahlt mehr", noprice = "Ohne Preis", hidden = "Ausgeblendet" }
-local SECTION_OPT = { made = "sellMade", ah = "sellAH", vendor = "sellVendorRows", noprice = "sellNoPrice" }
+ns.SELL_SECTIONS = { "made", "ah", "vendor", "noprice", "de" }
+ns.SELL_SECTION_NAME = { made = "Hergestellt", ah = "AH lohnt", vendor = "Händler zahlt mehr", noprice = "Ohne Preis",
+  de = "Entzaubern lohnt mehr", hidden = "Ausgeblendet" }
+local SECTION_OPT = { made = "sellMade", ah = "sellAH", vendor = "sellVendorRows", noprice = "sellNoPrice", de = "sellDE" }
 ns.SELL_SECTION_OPT = SECTION_OPT
 -- Mining Pick, Blacksmith Hammer, Arclight Spanner, Skinning Knife, the fishing poles, Gyromatic Micro-Adjustor, Flint
 -- and Tinder, Philosopher's Stone, the runed rods (CMaNGOS item_template). The bound ones never show under Verkaufen, but
@@ -143,11 +148,13 @@ local function Build()
           -- (Daniel 07.11.2026: green BoE gear the bag button kept for the AH was offered nowhere) each such piece is its own
           -- row (variants differ by suffix), posted one at a time; the search takes the offers of the same suffix only
           local keep, value = DE.KeepForAH(id, nil, nil, info.hyperlink)
-          if keep then
+          local forced = ns.Opt("deAlways") or (ns.db.deBuys and ns.db.deBuys[id])
+          if keep or not forced then
             local suffix = ns.LinkSuffix(info.hyperlink)
             local fk = suffix > 0 and (id .. ":" .. suffix) or id
             all[#all + 1] = { id = id, count = 1, bag = bag, slot = slot, sell = P.Sell(id) or 0, gear = true, suffix = suffix,
-              link = info.hyperlink, freshKey = fk, deValue = value, quality = q, unit = ns.FreshLow and ns.FreshLow(fk) or P.Low(id) }
+              link = info.hyperlink, freshKey = fk, deValue = value, quality = q, unit = ns.FreshLow and ns.FreshLow(fk) or P.Low(id),
+              deBetter = not keep or nil }
           end
         elseif want[id] or (q and q >= 1) or (q == 0 and ns.GreyGear(id)) then
           local e = byId[id]
@@ -173,12 +180,18 @@ local function Build()
       end
     end
   end
-  local out, hidden, counts = {}, {}, { made = 0, ah = 0, vendor = 0, noprice = 0, hidden = 0 }
+  local out, hidden, counts = {}, {}, { made = 0, ah = 0, vendor = 0, noprice = 0, de = 0, hidden = 0 }
   for _, e in ipairs(all) do
     if e.unit then
       e.ret = D.AfterCut(e.unit * e.count, cut)
       e.cost = e.unit * e.count
       e.profit = e.ret - e.sell * e.count
+    end
+    if e.deBetter then
+      -- the mats bring more than the AH: with the bag button, unless the vendor pays more than the mats too (the button
+      -- leaves those, DE.BagList), then the vendor section
+      e.section = (e.sell > 0 and e.sell > (e.deValue or 0) and (not e.ret or e.ret <= e.sell * e.count)) and "vendor" or "de"
+    elseif e.unit then
       e.section = (e.profit <= 0 or e.profit < MinGain(e)) and "vendor" or (e.made and "made" or "ah")
     else
       e.ret, e.profit, e.cost = nil, nil, nil
@@ -196,7 +209,7 @@ local function Build()
       counts[e.section] = counts[e.section] + 1
     end
   end
-  local order = { made = 1, ah = 2, vendor = 3, noprice = 4 }
+  local order = { made = 1, ah = 2, vendor = 3, noprice = 4, de = 5 }
   local function sorter(a, b)
     if order[a.section] ~= order[b.section] then return order[a.section] < order[b.section] end
     if (a.ret or 0) ~= (b.ret or 0) then return (a.ret or 0) > (b.ret or 0) end

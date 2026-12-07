@@ -45,6 +45,7 @@ local DEFAULTS = {
   sellAH = true,
   sellVendorRows = true,
   sellNoPrice = true,
+  sellDE = true,           -- Entzaubern lohnt mehr: gear the bag button disenchants, dimmed (Daniel 07.12.2026)
   tsm = true,
   blizzLook = true,        -- option "Fensterstil": true "Blizzard-Look", false "Don-Look" (Daniel 15.11.2026, a test) Profitdon's windows from Blizzard's own templates (DonCore Blizz)
   hideRecipeList = true,   -- (Daniel 15.11.2026) the game's list of tracked recipes at the screen edge is hidden (they are on the shopping list)

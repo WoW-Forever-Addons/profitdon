@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.68
+- Verkaufen: ungebundene Ausrüstung, die der Taschenknopf entzaubert, weil die Mats mehr bringen als das AH (z. B. BoE-Setteile), steht jetzt gedimmt im neuen Abschnitt "Entzaubern lohnt mehr" und lässt sich trotzdem einstellen. Abschaltbar in den Optionen.
+
 ## 0.2.67
 - Daten: Preise, Rezepte, Lernstufen, Händlerware und Writs aus der Datenrunde vom 07.12.; DonCore auf dem Stand der anderen Don-Addons.
 

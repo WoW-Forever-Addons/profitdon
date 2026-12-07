@@ -1176,7 +1176,8 @@ local function Rows()
   elseif tab == "sell" then
     for _, e in ipairs(ns.SellList()) do
       local sub = e.unit and "billigstes Angebot im letzten Scan" or "kein Scanpreis: Klick sucht"
-      if e.gear then sub = "Ausrüstung, AH mehr als Entzaubern (" .. M(e.deValue) .. "): Klick sucht genau diese Variante" end
+      if e.deBetter then sub = "Ausrüstung, Entzaubern bringt mehr (" .. M(e.deValue) .. "): der Taschenknopf entzaubert sie"
+      elseif e.gear then sub = "Ausrüstung, AH mehr als Entzaubern (" .. M(e.deValue) .. "): Klick sucht genau diese Variante" end
       local it = Row(e.id, sub,
         { count = e.count, unit = M(e.unit), ret = M(e.ret), profit = MS(e.profit) }, e, nil,
         { sv = { count = e.count, unit = e.unit, ret = e.ret, profit = e.profit } })
@@ -2378,6 +2379,7 @@ local OPTS = {
   { "sellAH", "Abschnitt \"AH lohnt\" zeigen", nil, nil, "Verkaufen" },
   { "sellVendorRows", "Abschnitt \"Händler zahlt mehr\" zeigen", nil, nil, "Verkaufen" },
   { "sellNoPrice", "Abschnitt \"Ohne Preis\" zeigen", nil, nil, "Verkaufen" },
+  { "sellDE", "Abschnitt \"Entzaubern lohnt mehr\" zeigen", nil, nil, "Verkaufen" },
   { "cutOwn", "AH-Gebühr Fraktion", { 5 }, "pct", nil, true },
   { "cutNeutral", "AH-Gebühr neutral", { 15 }, "pct", nil, true },
   { "deBlue", "Taschenknopf entzaubert auch Blaue", nil, nil, "Entzaubern" },

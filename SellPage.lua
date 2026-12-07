@@ -6,7 +6,8 @@ local _, ns = ...
 --          search's message; amount with "Max", price a piece (g/s/c, preset with the cheapest offer of others), run
 --          time 2/8/24 h (Forever's hours, the option postDur), "Einstellen" (ns.BuyNow: one click, one posting)
 --   left:  the bags as symbols (DonCore ItemGrid) in sections with a head and a count (Post.lua ns.SellList: Hergestellt,
---          AH lohnt, Händler zahlt mehr dimmed, Ohne Preis; Ausgeblendet at the end), heads fold (ProfitdonDB.ui.sellFold)
+--          AH lohnt, Händler zahlt mehr dimmed, Ohne Preis, Entzaubern lohnt mehr dimmed; Ausgeblendet at the end), heads
+--          fold (ProfitdonDB.ui.sellFold)
 --   right: the offers of the picked item now (own ones marked), Verlauf (scan, market, own sales), Eigene (own postings)
 -- A click on a symbol searches it (ns.Select, kind "post"); a right click opens a menu: hide while only one is in the
 -- bags, hide always, show again, and under "Händler zahlt mehr" onto the sell list at the merchant (Merchant.lua).
@@ -43,7 +44,11 @@ end
 local function TipLines(e)
   local cut = ns.Prices.Cut()
   local l = {}
-  if e.section == "noprice" then
+  if e.section == "de" then
+    -- (Daniel 07.12.2026, Shadowcraft Bracers) the mats bring more than the AH: shown, the bag button disenchants it
+    l[#l + 1] = ("Entzaubern etwa %s, AH nach Gebühr %s"):format(M(e.deValue), e.unit and M(ns.Deals.AfterCut(e.unit, cut)) or "ohne Scanpreis")
+    l[#l + 1] = "Der Taschenknopf entzaubert es. Klick sucht trotzdem, Einstellen geht."
+  elseif e.section == "noprice" then
     l[#l + 1] = "Noch kein Scanpreis: Klick sucht live."
   else
     local each = ns.Deals.AfterCut(e.unit or 0, cut)
@@ -55,7 +60,7 @@ local function TipLines(e)
       if e.profit then l[#l + 1] = ("Alle %d: %s mehr als beim Händler"):format(e.count, M(e.profit)) end
     end
   end
-  if e.gear then l[#l + 1] = ("Ausrüstung, AH mehr als Entzaubern (%s)"):format(M(e.deValue)) end
+  if e.gear and not e.deBetter then l[#l + 1] = ("Ausrüstung, AH mehr als Entzaubern (%s)"):format(M(e.deValue)) end
   if e.quality == 0 then l[#l + 1] = "Grau: im AH für Transmog gehandelt (die eigene Optik gab es schon beim Looten)" end
   if e.hidden then l[#l + 1] = "Ausgeblendet. Rechtsklick: wieder zeigen" end
   return l
@@ -88,7 +93,7 @@ local function ListItems(p, gridW)
         local entries = {}
         for _, e in ipairs(list) do
           entries[#entries + 1] = { itemID = e.gear and e.link or e.id, count = e.count, quality = e.quality, entry = e,
-            dim = (sec == "vendor" or sec == "hidden") or nil, selected = (p.selKey ~= nil and ns.SellKey(e) == p.selKey) or nil,
+            dim = (sec == "vendor" or sec == "de" or sec == "hidden") or nil, selected = (p.selKey ~= nil and ns.SellKey(e) == p.selKey) or nil,
             tipLines = TipLines(e) }
         end
         local rows = math.ceil(#entries / cols)
