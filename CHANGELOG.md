@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.67
+- Daten: Preise, Rezepte, Lernstufen, Händlerware und Writs aus der Datenrunde vom 07.12.; DonCore auf dem Stand der anderen Don-Addons.
+
 ## 0.2.66
 - Kaufen: der Tooltip von Ausrüstung mit Zufallsbonus ("of Defense", "of the Bear" ...) zeigt jetzt die Werte der Variante schon vor dem Anklicken, nicht mehr nur Rüstung und "Items in this group may vary".
 
