@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.70
+- Writs: Vermächtnis-Talent Diplomat wird mitgerechnet (bis +10 % Ruf), Profitdon liest dafür alle drei Vermächtnis-Bäume. Die Kette bei Dokimi und Marcy Baker wird über die Quest-IDs aus ATT erkannt, Shipping Label mit 2000 Ruf. Writs gelten jetzt für beide Fraktionen (ATT). Daten: Preise, Lernstufen, Händlerware und Writs aus der Datenrunde vom 09.12., Gunst der Kisten wieder da.
+
 ## 0.2.69
 - Writs nach dem Hotfix vom 08.12.: Ruf 175/225/300, Coin Pouch neu geschätzt (24s, 90s, 2g 24s), jeder Writ geht je Charakter nur noch einmal ("Schon erledigt" statt "Heute abgegeben"), Expert erst ab Stufe 20 und Artisan ab 35 (eigene Gruppe "Erst mit höherer Stufe"). Oben steht die neue einmalige Kette bei Dokimi und Marcy Baker (Shipping Label, You're Hired!, Special Deliveries) mit ihrem Stand. Der Tooltip eines Writs sagt, ob er für diesen Charakter schon erledigt ist und welche anderen Charaktere ihn abgegeben haben.
 

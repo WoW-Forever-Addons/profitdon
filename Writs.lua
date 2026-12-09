@@ -25,13 +25,20 @@ Wr.REP = { 175, 225, 300 }
 Wr.POUCH = { 2400, 9000, 22368 }
 -- the level a rank needs (08.12.2026)
 Wr.MIN_LEVEL = { 1, 20, 35 }
--- the one-time chain (08.12.2026): Shipping Label (ATT 98247 Alliance, 98248 Horde), then two quests ATT does not know
--- yet, found by their title when handed in (ProfitdonDB.writBonus[char][title] = quest)
-Wr.LABEL_QUEST = { A = 98247, H = 98248 }
+-- the one-time chain (08.12.2026), quest ids from ATT 7c1aa95 (waylaid crates.lua, trade logistics.lua): Alliance at
+-- Marcy Baker, Horde at Dokimi; rep before Diplomat
 Wr.BONUS = {
-  { title = "You're Hired!", text = "3 gefüllte Kisten abgeben: 3000 Ruf, 25 Gunst, Sealed Journeyman Writ" },
-  { title = "Special Deliveries", text = "3 Writs abgeben: 4000 Ruf, 30 Gunst, Sealed Writ nach Wahl" },
+  { title = "Shipping Label", A = 98247, H = 98248, rep = 2000, text = "erste Kiste versiegeln: 2000 Ruf, 50 Gunst" },
+  { title = "You're Hired!", A = 100360, H = 100361, rep = 3000, text = "3 gefüllte Kisten abgeben: 3000 Ruf, 25 Gunst, Sealed Journeyman Writ" },
+  { title = "Special Deliveries", A = 100362, H = 100363, rep = 4000, text = "3 Writs abgeben: 4000 Ruf, 30 Gunst, Sealed Writ nach Wahl" },
 }
+-- (Daniel 09.12.2026: "Menschen haben kein Diplomatie bonus mehr", "es gibt aber bonus mit legacy punkte") the Legacy
+-- talent Diplomat (Resourcefulness): 2 % more reputation a rank, up to 10 % (client data); read by Crafts.ReadLegacy
+function Wr.RepPct() return ns.Crafts and ns.Crafts.LegacyPct and ns.Crafts.LegacyPct("Diplomat") or 0 end
+function Wr.Rep(rank, base)
+  base = base or Wr.REP[rank] or 0
+  return math.floor(base * (1 + Wr.RepPct() / 100))
+end
 -- where a customer comes from (Data/Writs.lua field 12)
 Wr.ORIGIN = { q = "Spieleraufnahmen", a = "ATT", d = "laut Beta, ungeprüft", karte = "Kartenmarkierung des Spiels" }
 Wr.RANK = { "Journeyman", "Expert", "Artisan" }
@@ -104,14 +111,10 @@ function Wr.TooLow(rank, level) return (level or Wr.Level()) < (Wr.MIN_LEVEL[ran
 
 -- the chain of 08.12.2026 for this character: { { title, text, done } }, nil when all of it is done
 function Wr.Bonus()
-  local side = UnitFactionGroup and ns.Call(UnitFactionGroup, "player") == "Horde" and "H" or "A"
-  local by = type(ns.db.writBonus) == "table" and type(ns.db.writBonus[ns.Me()]) == "table" and ns.db.writBonus[ns.Me()] or {}
+  local side = Side()
   local out, open = {}, false
-  local label = Flagged(Wr.LABEL_QUEST[side])
-  out[1] = { title = "Shipping Label", text = "erste Kiste versiegeln: 50 Gunst", done = label }
   for _, b in ipairs(Wr.BONUS) do
-    local q = by[b.title]
-    out[#out + 1] = { title = b.title, text = b.text, done = q and Flagged(q) or false }
+    out[#out + 1] = { title = b.title, quest = b[side], rep = Wr.Rep(nil, b.rep), text = b.text, done = Flagged(b[side]) }
   end
   for _, b in ipairs(out) do if not b.done then open = true end end
   return open and out or nil
@@ -137,7 +140,7 @@ function Wr.TipLine(item, T)
   local grey = rest ~= "" and ("|cff8a8f96" .. rest .. "|r") or ""
   if Wr.Done(w[1]) then return "|cffff6060" .. (T.writDone or "Writ done") .. rest .. "|r" end
   if Wr.TooLow(w[5]) then return "|cffffd200" .. (T.writLow or "Writ level %d"):format(Wr.MIN_LEVEL[w[5]]) .. "|r" .. grey end
-  return "|cff4fd16b" .. (T.writOpen or "Writ %d"):format(Wr.REP[w[5]] or 0) .. "|r" .. grey
+  return "|cff4fd16b" .. (T.writOpen or "Writ %d"):format(Wr.Rep(w[5])) .. "|r" .. grey
 end
 
 -- gold per reputation of forging a crate (15 Favor at the gold per Favor of the cheapest crate), nil without a price
@@ -168,7 +171,7 @@ function Wr.Rows()
         if unit then e.wareCost, e.wareSrc = unit * w[4], src end
         e.held = bags[w[2]] or 0
         e.pouch, e.pouchSrc = Wr.Pouch(w[5])
-        e.rep = Wr.REP[w[5]]
+        e.rep = Wr.Rep(w[5])
         local writ = e.held > 0 and 0 or e.writ
         if writ and e.wareCost then
           e.total = writ + e.wareCost
@@ -271,24 +274,8 @@ function Wr.OnQuestComplete()
   pending = { q = q, npc = ns.Call(UnitName, "npc"), m = m, x = x, y = y }
 end
 
--- the chain quests of 08.12.2026 by their title (ATT has no id yet)
-function Wr.OnBonus(quest)
-  local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and ns.Call(C_QuestLog.GetTitleForQuestID, quest)
-  if type(title) ~= "string" then return end
-  title = title:gsub("\226\128\153", "'")
-  for _, b in ipairs(Wr.BONUS) do
-    if title == b.title then
-      ns.db.writBonus = type(ns.db.writBonus) == "table" and ns.db.writBonus or {}
-      ns.db.writBonus[ns.Me()] = type(ns.db.writBonus[ns.Me()]) == "table" and ns.db.writBonus[ns.Me()] or {}
-      ns.db.writBonus[ns.Me()][b.title] = quest
-      ns.Fact("writBonus", ("%s = %d"):format(b.title, quest))
-    end
-  end
-end
-
 function Wr.OnTurnedIn(quest)
   quest = ns.Num(quest)
-  if quest and not Wr.Is(quest) then Wr.OnBonus(quest) end
   if not (quest and Wr.Is(quest)) then return end
   local p = pending
   pending = nil

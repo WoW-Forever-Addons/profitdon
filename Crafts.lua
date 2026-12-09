@@ -109,7 +109,8 @@ end
 ---------------------------------------------------------------------------
 Cr.LEGACY_TREE, Cr.CHEF_NAME, Cr.CHEF_RANK_PCT, Cr.COOKING = 1187, "Master Chef", 10, 185
 -- percent a rank when a talent's text has no number (Daniel's tooltip 16.11.2026: Bartering 2/2 = 10 %)
-Cr.LEGACY_RANK_PCT = { ["Master Chef"] = 10, ["Bartering"] = 5 }
+Cr.LEGACY_RANK_PCT = { ["Master Chef"] = 10, ["Bartering"] = 5, ["Diplomat"] = 2 }
+Cr.LEGACY_TREES = { 1187, 1188, 1189 }
 -- (Daniel 16.11.2026, Bild Bartering 2/2 "Reduces the gold price of items from all vendors by 10%.": "das kann er ja auch
 -- mit einrechnen, wenn geskillt") the percent of a Legacy talent as last read (0 without)
 function Cr.LegacyPct(name)
@@ -120,12 +121,22 @@ end
 function Cr.ReadLegacy(pause)
   local T = rawget(_G, "C_Traits")
   if type(T) ~= "table" or type(T.GetConfigIDByTreeID) ~= "function" then return nil, "kein C_Traits" end
-  local cfg = ns.Call(T.GetConfigIDByTreeID, Cr.LEGACY_TREE)
-  if not cfg then return nil, "kein Legacy-Baum (Konfiguration)" end
-  local nodes = ns.Call(T.GetTreeNodes, Cr.LEGACY_TREE)
-  if type(nodes) ~= "table" then return nil, "keine Knoten" end
+  -- (Daniel 09.12.2026: "es gibt aber bonus mit legacy punkte", Diplomat in Resourcefulness) every Legacy tree, not only
+  -- the professions tree: LEGACY_TREE_PROFESSIONS_ID 1187, ADVENTURE 1188, PROGRESSION 1189 (client API documentation)
+  local list, anyCfg = {}, false
+  for _, tree in ipairs(Cr.LEGACY_TREES) do
+    local cfg = ns.Call(T.GetConfigIDByTreeID, tree)
+    if cfg then
+      anyCfg = true
+      local nodes = ns.Call(T.GetTreeNodes, tree)
+      for _, node in ipairs(type(nodes) == "table" and nodes or {}) do list[#list + 1] = { cfg, node } end
+    end
+  end
+  if not anyCfg then return nil, "kein Legacy-Baum (Konfiguration)" end
+  if #list == 0 then return nil, "keine Knoten" end
   local seen, all = {}, {}
-  for k, node in ipairs(nodes) do
+  for k, cn in ipairs(list) do
+    local cfg, node = cn[1], cn[2]
     if pause and k % 4 == 0 then pause() end
     local info = ns.Call(T.GetNodeInfo, cfg, node)
     if type(info) == "table" then
