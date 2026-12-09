@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.74
+- Writs: Der Tooltip einer Writ-Zeile war mit dem Angebotstext so breit wie der Bildschirm, die Werte standen ganz rechts. Angebot und Hinweis brechen jetzt um.
+
 ## 0.2.73
 - Writs: Der Abgabeort von der Karte stand manchmal in der Nachbarzone (Hastings unter Blasted Lands statt Deadwind Pass, Searing-Gorge-Writs unter Dun Morogh), weil eine Zonenkarte auch die Markierungen der Nachbarn zeigt. Jetzt gewinnt die Zone der Daten, sonst die Markierung nahe der Kartenmitte; schon falsch gelernte Orte weichen der Datenzone.
 

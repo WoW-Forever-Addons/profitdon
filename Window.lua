@@ -1099,11 +1099,13 @@ local function Rows()
         { "Ruf", tostring(e.rep) },
         { "Gold je Ruf", e.per and M(math.floor(e.per + 0.5)) or "?" },
       }
-      if e.held > 0 then lines[#lines + 1] = { "Writ liegt in den Taschen: kostet nichts mehr", "" } end
+      -- (Daniel 09.12.2026, Bild: "was ist das für ein tooltip", 2000 px breit, die Werte ganz rechts) Hinweise ohne Wert als
+      -- einfache Zeile: die bricht um; als Doppelzeile mit "" bestimmte das ganze Angebot die Breite
+      if e.held > 0 then lines[#lines + 1] = "Writ liegt in den Taschen: kostet nichts mehr" end
       lines[#lines + 1] = { "Kunde laut", e.learned and "Abgabe bei dir" or Wr.ORIGIN[e.origin or ""] or e.origin or "unbekannt" }
       -- (Daniel 18.11.2026) the offer text of a right click on the writ, also when declined
       local offer = type(ns.db.writText) == "table" and ns.db.writText[e.quest]
-      if type(offer) == "table" and offer.text then lines[#lines + 1] = { "Angebot: " .. offer.text:gsub("%s+", " "):sub(1, 220), "" } end
+      if type(offer) == "table" and offer.text then lines[#lines + 1] = "Angebot: " .. offer.text:gsub("%s+", " "):sub(1, 220) end
       local it = Row(e.id, sub, { rep = e.rep, writ = e.held > 0 and "da" or M(e.writ), ware = M(e.wareCost), net = M(e.net and math.floor(e.net + 0.5)),
         per = e.per and M(math.floor(e.per + 0.5)) or "" }, e, { ItemName(e.id), lines },
         { sv = { rep = e.rep, writ = e.writ, ware = e.wareCost, net = e.net, per = e.per } })
