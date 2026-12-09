@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.72
+- Favor-Kisten: Vermächtnis-Talent Performance Bonus (Chance auf doppelte Gunst bei der Abgabe) wird gelesen und als erwartete Gunst in Gold je Gunst gerechnet; Hinweis im Reiter. Eine doppelte Abgabe verfälscht die gemessene Gunst einer Kiste nicht mehr.
+
 ## 0.2.71
 - Writs: Coin Pouch nach Daniels Messung (Expert etwa 2g 38s statt 90s geschätzt; Journeyman 95s, Artisan 5g 70s angenommen). Gold je Ruf sinkt damit deutlich, Expert-Writs bringen oft Gewinn.
 

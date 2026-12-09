@@ -26,6 +26,12 @@ function F.Gain(crate)
   if g then return g, "ATT" end
 end
 
+-- (Daniel 09.12.2026, Bild Legacy Tree: "und der perk aus legacy?") Performance Bonus: "a 5% chance to receive 100% increased
+-- Merchant's Favor when you turn in a crate", 3 ranks; the percent read from its text (Crafts.ReadLegacy, else rank x 5)
+-- is the expected extra Favor, as the chance doubles the Favor. F.Gain stays the plain Favor; Rows count with F.Expect.
+function F.BonusPct() return ns.Crafts and ns.Crafts.LegacyPct and ns.Crafts.LegacyPct("Performance Bonus") or 0 end
+function F.Expect(gain) return gain and gain * (1 + F.BonusPct() / 100) or nil end
+
 -- (Daniel 22.11.2026: "und es gibt pro abgabe noch 5s zurück") the turn-in pays money besides the Favor: measured
 -- average (ProfitdonDB.favorMoney[sealed] = { turn-ins, copper }, read with GetRewardMoney on the reward page), else
 -- 50c per Favor (Daniel's chat, one crate of each kind: 5 Favor 2s 50c, 10 Favor 5s, 15 Favor 7s 50c, 20 Favor 10s)
@@ -84,7 +90,8 @@ function F.Rows()
       e.gain, e.gainSrc = F.Gain(c[1])
       if e.crate and e.bundle then e.total = e.crate + e.bundle end
       e.money, e.moneySrc = F.Money(c[1])
-      if e.total and e.gain and e.gain > 0 then e.per = math.max(0, e.total - e.money) / e.gain end
+      e.expect = F.Expect(e.gain)
+      if e.total and e.gain and e.gain > 0 then e.per = math.max(0, e.total - e.money) / e.expect end
       if e.crate then e.maxUnit = math.max(e.crate + 2, math.floor(e.crate * 1.25)) end
       out[#out + 1] = e
     end
@@ -196,7 +203,13 @@ local function Match()
     if math.abs(l.t - gained.t) <= 5 then
       ns.db.favorSeen = type(ns.db.favorSeen) == "table" and ns.db.favorSeen or {}
       local s = ns.db.favorSeen[l.id] or { 0, 0 }
-      s[1], s[2] = s[1] + 1, s[2] + gained.n
+      -- (09.12.2026) a doubled turn-in (Performance Bonus) counts with the plain Favor, the luck in favorBonus
+      local n, base = gained.n, Data().gain[l.id]
+      if base and base > 0 and n >= 2 * base then
+        n = math.floor(n / 2 + 0.5)
+        ns.db.favorBonus = (tonumber(ns.db.favorBonus) or 0) + 1
+      end
+      s[1], s[2] = s[1] + 1, s[2] + n
       ns.db.favorSeen[l.id] = s
       ns.Fact("favorLast", ("%d Gunst für %d"):format(gained.n, l.id))
       table.remove(lost, i)

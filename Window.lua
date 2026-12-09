@@ -1022,6 +1022,11 @@ local function Rows()
     if fav then out[#out + 1] = { kind = "note", text = ("Deine Gunst: %d. Beim Abgeben misst Profitdon, wie viel eine Kiste bringt."):format(fav) } end
     if noPrice > 0 then out[#out + 1] = { kind = "note", text = ("%d Kisten ohne AH-Preis (Vollscan im AH füllt sie)."):format(noPrice) } end
     if noGain > 0 then out[#out + 1] = { kind = "note", text = ("%d Kisten mit Gunst noch unbekannt (Artisan): einmal abgeben, dann steht sie da."):format(noGain) } end
+    local pb = F.BonusPct()
+    if pb > 0 then
+      out[#out + 1] = { kind = "note", text = ("Gold je Gunst mit Vermächtnis Performance Bonus gerechnet: %d %% Chance auf doppelte Gunst, im Schnitt +%d %%%s."):format(pb, pb,
+        (tonumber(ns.db.favorBonus) or 0) > 0 and (" (bisher %d× doppelt)"):format(ns.db.favorBonus) or "") }
+    end
   elseif tab == "writs" then
     -- (Daniel 18.11.2026: Craftsman's Writs "möglichst effizient mit wenig laufwegen täglich ab stormwind ... möglichst
     -- günstig") per writ: writ item in the AH plus ware, less the Coin Pouch, per reputation; zones for the round on top

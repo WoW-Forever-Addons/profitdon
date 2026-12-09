@@ -109,7 +109,7 @@ end
 ---------------------------------------------------------------------------
 Cr.LEGACY_TREE, Cr.CHEF_NAME, Cr.CHEF_RANK_PCT, Cr.COOKING = 1187, "Master Chef", 10, 185
 -- percent a rank when a talent's text has no number (Daniel's tooltip 16.11.2026: Bartering 2/2 = 10 %)
-Cr.LEGACY_RANK_PCT = { ["Master Chef"] = 10, ["Bartering"] = 5, ["Diplomat"] = 2 }
+Cr.LEGACY_RANK_PCT = { ["Master Chef"] = 10, ["Bartering"] = 5, ["Diplomat"] = 2, ["Performance Bonus"] = 5 }
 Cr.LEGACY_TREES = { 1187, 1188, 1189 }
 -- (Daniel 16.11.2026, Bild Bartering 2/2 "Reduces the gold price of items from all vendors by 10%.": "das kann er ja auch
 -- mit einrechnen, wenn geskillt") the percent of a Legacy talent as last read (0 without)
