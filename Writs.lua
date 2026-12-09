@@ -7,17 +7,31 @@ local _, ns = ...
 --   every writ (Data/Writs.lua, ATT) is a daily quest: deliver a ware to a customer for reputation (Journeyman 75,
 --   Expert 125, Artisan 200) and a Coin Pouch. The writs themselves are sold in the AH one by one, so a writ costs
 --   its writ item plus its ware (as a mat: vendor, own craft or AH, the cheapest), less the pouch; per reputation.
---   A writ in the bags costs nothing more; one already handed in today waits for tomorrow.
+--   A writ in the bags costs nothing more.
+-- (Hotfix 08.12.2026, Daniel: "das ändert doch alles") writs are one-time quests per character now (were daily),
+--   reputation 175/225/300 (was 75/125/200), Coin Pouch up to 1g / 2g50s / 6g (was 50s / 1g / 2g), Expert from level 20,
+--   Artisan from level 35; the customer is marked on the map even without the ware. New one-time chain at Dokimi and
+--   Marcy Baker: Shipping Label > You're Hired! (3 crates, 3000 rep, 25 Favor) > Special Deliveries (3 writs, 4000 rep,
+--   30 Favor), writs handed in after the hotfix count for it.
 --   Customers ATT does not know: learned at the turn-in (ProfitdonDB.writSeen[quest] = { npc, uiMap, x, y }).
 --   Comparison: forging a crate (Forged Delivery Receipt, 15 Favor, at Friendly) gives 50 reputation.
 ---------------------------------------------------------------------------
 local Wr = {}
 ns.Writs = Wr
 
-Wr.REP = { 75, 125, 200 }
--- Coin Pouch per rank in copper (Daniel 18.11.2026 from his game: Journeyman 5 to 19s, Expert about 36s, Artisan about
--- 74s 56c); an estimate until Profitdon measures it
-Wr.POUCH = { 1200, 3600, 7456 }
+Wr.REP = { 175, 225, 300 }
+-- Coin Pouch per rank in copper: Daniel's measures of 18.11.2026 (Journeyman 12s, Expert 36s, Artisan 74s 56c) times the
+-- rise of the maximum on 08.12.2026 (x2, x2.5, x3); an estimate until Profitdon measures it
+Wr.POUCH = { 2400, 9000, 22368 }
+-- the level a rank needs (08.12.2026)
+Wr.MIN_LEVEL = { 1, 20, 35 }
+-- the one-time chain (08.12.2026): Shipping Label (ATT 98247 Alliance, 98248 Horde), then two quests ATT does not know
+-- yet, found by their title when handed in (ProfitdonDB.writBonus[char][title] = quest)
+Wr.LABEL_QUEST = { A = 98247, H = 98248 }
+Wr.BONUS = {
+  { title = "You're Hired!", text = "3 gefüllte Kisten abgeben: 3000 Ruf, 25 Gunst, Sealed Journeyman Writ" },
+  { title = "Special Deliveries", text = "3 Writs abgeben: 4000 Ruf, 30 Gunst, Sealed Writ nach Wahl" },
+}
 -- where a customer comes from (Data/Writs.lua field 12)
 Wr.ORIGIN = { q = "Spieleraufnahmen", a = "ATT", d = "laut Beta, ungeprüft", karte = "Kartenmarkierung des Spiels" }
 Wr.RANK = { "Journeyman", "Expert", "Artisan" }
@@ -65,9 +79,65 @@ function Wr.Pouch(rank)
   return Wr.POUCH[rank], "geschätzt"
 end
 
-function Wr.DoneToday(quest)
+-- handed in by this character (one-time since 08.12.2026); kept per character for the tooltip of the other chars
+-- (ProfitdonDB.writDone[char][quest] = true)
+local function Flagged(quest)
   local f = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
   return f and ns.Call(f, quest) == true or false
+end
+local function DoneSet(char)
+  ns.db.writDone = type(ns.db.writDone) == "table" and ns.db.writDone or {}
+  char = char or ns.Me()
+  ns.db.writDone[char] = type(ns.db.writDone[char]) == "table" and ns.db.writDone[char] or {}
+  return ns.db.writDone[char]
+end
+function Wr.Done(quest)
+  local d = Flagged(quest)
+  local set = DoneSet()
+  if d then set[quest] = true else set[quest] = nil end
+  return d
+end
+Wr.DoneToday = Wr.Done   -- (old name)
+
+function Wr.Level() return ns.Num(ns.Call(UnitLevel, "player")) or 60 end
+function Wr.TooLow(rank, level) return (level or Wr.Level()) < (Wr.MIN_LEVEL[rank] or 1) end
+
+-- the chain of 08.12.2026 for this character: { { title, text, done } }, nil when all of it is done
+function Wr.Bonus()
+  local side = UnitFactionGroup and ns.Call(UnitFactionGroup, "player") == "Horde" and "H" or "A"
+  local by = type(ns.db.writBonus) == "table" and type(ns.db.writBonus[ns.Me()]) == "table" and ns.db.writBonus[ns.Me()] or {}
+  local out, open = {}, false
+  local label = Flagged(Wr.LABEL_QUEST[side])
+  out[1] = { title = "Shipping Label", text = "erste Kiste versiegeln: 50 Gunst", done = label }
+  for _, b in ipairs(Wr.BONUS) do
+    local q = by[b.title]
+    out[#out + 1] = { title = b.title, text = b.text, done = q and Flagged(q) or false }
+  end
+  for _, b in ipairs(out) do if not b.done then open = true end end
+  return open and out or nil
+end
+
+-- the tooltip line of a writ item: done or open for this character, and which other chars handed it in
+local byItem
+function Wr.TipLine(item, T)
+  T = T or (ns.TipWords and ns.TipWords()) or {}
+  if not byItem then
+    byItem = {}
+    for _, w in ipairs(ns.WRITS and ns.WRITS.list or {}) do byItem[w[2]] = w end
+  end
+  local w = byItem[item]
+  if not w then return nil end
+  local me = ns.Me()
+  local others = {}
+  for char, set in pairs(type(ns.db.writDone) == "table" and ns.db.writDone or {}) do
+    if char ~= me and type(set) == "table" and set[w[1]] then others[#others + 1] = (char:match("^[^-]+") or char) end
+  end
+  table.sort(others)
+  local rest = #others > 0 and (T.writOthers or ", %s"):format(table.concat(others, ", ")) or ""
+  local grey = rest ~= "" and ("|cff8a8f96" .. rest .. "|r") or ""
+  if Wr.Done(w[1]) then return "|cffff6060" .. (T.writDone or "Writ done") .. rest .. "|r" end
+  if Wr.TooLow(w[5]) then return "|cffffd200" .. (T.writLow or "Writ level %d"):format(Wr.MIN_LEVEL[w[5]]) .. "|r" .. grey end
+  return "|cff4fd16b" .. (T.writOpen or "Writ %d"):format(Wr.REP[w[5]] or 0) .. "|r" .. grey
 end
 
 -- gold per reputation of forging a crate (15 Favor at the gold per Favor of the cheapest crate), nil without a price
@@ -86,6 +156,7 @@ function Wr.Rows()
   Cr.cache = outer or {}
   -- (22.11.2026, Ruckler) the bags once for all writs (ns.BagCount walked through all bag slots for every writ of the list)
   local bags = ns.Bags and ns.Bags() or {}
+  local level = Wr.Level()
   local ok, err = pcall(function()
     for _, w in ipairs(List()) do
       if w[7] == "" or w[7] == side then
@@ -104,7 +175,8 @@ function Wr.Rows()
           e.net = e.total - (e.pouch or 0)
           e.per = e.net / e.rep
         end
-        e.done = Wr.DoneToday(w[1])
+        e.done = Wr.Done(w[1])
+        e.tooLow = not e.done and Wr.TooLow(w[5], level) or nil
         if e.writ then e.maxUnit = math.max(e.writ + 2, math.floor(e.writ * 1.25)) end
         out[#out + 1] = e
       end
@@ -119,6 +191,7 @@ function Wr.Rows()
   local function zr(e) return e.uiMap and rank[e.uiMap] or (e.uiMap and 900 or 999) end
   table.sort(out, function(a, b)
     if a.done ~= b.done then return not a.done end
+    if (a.tooLow or false) ~= (b.tooLow or false) then return not a.tooLow end
     local ra, rb = zr(a), zr(b)
     if ra ~= rb then return ra < rb end
     if ra >= 900 and a.uiMap ~= b.uiMap then return (a.uiMap or 0) < (b.uiMap or 0) end
@@ -130,11 +203,11 @@ function Wr.Rows()
 end
 
 -- the cheapest writs grouped by zone, for planning a round: { { uiMap, n, rep, net } }, best value first;
--- only writs with a known customer, a price and not handed in today
+-- only writs with a known customer, a price, not handed in and open at this level
 function Wr.Zones(rows)
   local by, out = {}, {}
   for _, e in ipairs(rows) do
-    if e.uiMap and e.per and not e.done then
+    if e.uiMap and e.per and not e.done and not e.tooLow then
       local z = by[e.uiMap]
       if not z then z = { uiMap = e.uiMap, n = 0, rep = 0, net = 0 } by[e.uiMap] = z out[#out + 1] = z end
       z.n, z.rep, z.net = z.n + 1, z.rep + e.rep, z.net + e.net
@@ -198,8 +271,24 @@ function Wr.OnQuestComplete()
   pending = { q = q, npc = ns.Call(UnitName, "npc"), m = m, x = x, y = y }
 end
 
+-- the chain quests of 08.12.2026 by their title (ATT has no id yet)
+function Wr.OnBonus(quest)
+  local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and ns.Call(C_QuestLog.GetTitleForQuestID, quest)
+  if type(title) ~= "string" then return end
+  title = title:gsub("\226\128\153", "'")
+  for _, b in ipairs(Wr.BONUS) do
+    if title == b.title then
+      ns.db.writBonus = type(ns.db.writBonus) == "table" and ns.db.writBonus or {}
+      ns.db.writBonus[ns.Me()] = type(ns.db.writBonus[ns.Me()]) == "table" and ns.db.writBonus[ns.Me()] or {}
+      ns.db.writBonus[ns.Me()][b.title] = quest
+      ns.Fact("writBonus", ("%s = %d"):format(b.title, quest))
+    end
+  end
+end
+
 function Wr.OnTurnedIn(quest)
   quest = ns.Num(quest)
+  if quest and not Wr.Is(quest) then Wr.OnBonus(quest) end
   if not (quest and Wr.Is(quest)) then return end
   local p = pending
   pending = nil
@@ -207,6 +296,7 @@ function Wr.OnTurnedIn(quest)
     local m, x, y = Here()
     p = { q = quest, m = m, x = x, y = y }
   end
+  DoneSet()[quest] = true
   if p.m then
     ns.db.writSeen = type(ns.db.writSeen) == "table" and ns.db.writSeen or {}
     ns.db.writSeen[quest] = { p.npc or "", p.m, p.x, p.y }
@@ -257,7 +347,9 @@ end
 -- (C_QuestLog.GetQuestsOnMap over every zone of both continents) and keeps it as ProfitdonDB.writPOI[quest] = { uiMap, x, y }.
 -- The quest may be abandoned afterwards, the writ item stays in the bags.
 -- (18.11.2026, Daniel with 37 writs accepted: "ich sehe aber nicht", writScan: 49 zone maps, no mark, no waypoint) the
--- game shows no mark for the writs, despite the text: read once at the accept only, no scans at login or log updates
+-- game showed no mark for the writs, despite the text: read once at the accept only, no scans at login or log updates
+-- (Hotfix 08.12.2026: "The writ destination is now marked on your map even if you don't yet have the requested item")
+-- from now on the accept should find the mark
 ---------------------------------------------------------------------------
 local zoneMaps
 local function ZoneMaps()

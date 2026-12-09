@@ -1044,9 +1044,12 @@ local function Rows()
     -- zonen (vielleicht noch levelbereich der zone in () dahinter") continents on top, zones indented below with their
     -- level range (Data/Writs.lua zones, ForeverDB), then unknown customers and today's writs
     local ZD = ns.WRITS and ns.WRITS.zones or {}
-    local CONT = { c0 = "Östliche Königreiche", c1 = "Kalimdor", cx = "Andere Gebiete", none = "Kunde noch unbekannt", done = "Heute abgegeben" }
+    local CONT = { c0 = "Östliche Königreiche", c1 = "Kalimdor", cx = "Andere Gebiete", none = "Kunde noch unbekannt", done = "Schon erledigt",
+      low = "Erst mit höherer Stufe" }
+    -- (Hotfix 08.12.2026) one-time writs: handed in means done for this char; Expert from 20, Artisan from 35
     local function Top(e)
       if e.done then return "done" end
+      if e.tooLow then return "low" end
       if not e.uiMap then return "none" end
       local z = ZD[e.uiMap]
       return z and ("c" .. z[1]) or "cx"
@@ -1081,7 +1084,8 @@ local function Rows()
         or (YEL .. "Kunde noch unbekannt|r")
       if not e.uiMap and e.npc then who = who .. " " .. MUT .. "(aus dem Angebot, Ort unbekannt)|r" end
       local sub = ("%s, %s"):format(Wr.RANK[e.rank], who)
-      if e.done and e.zone then sub = sub .. ", " .. e.zone end
+      if (e.done or e.tooLow) and e.zone then sub = sub .. ", " .. e.zone end
+      if e.tooLow then sub = sub .. ", " .. YEL .. ("ab Stufe %d|r"):format(Wr.MIN_LEVEL[e.rank]) end
       if e.held > 0 then sub = sub .. ", " .. GRN .. ("%d in den Taschen|r"):format(e.held) end
       local lines = {
         { "Writ im AH" .. (e.writSrc and (" (" .. e.writSrc .. ")") or ""), e.writ and M(e.writ) or "nicht im AH" },
@@ -1102,7 +1106,14 @@ local function Rows()
       if e.done then it.done = true end
       out[#out + 1] = it
     end
-    for _, t in ipairs({ "c0", "c1", "cx", "none", "done" }) do
+    -- (08.12.2026) the one-time chain at Dokimi and Marcy Baker on top while it is open
+    local bonus = Wr.Bonus()
+    if bonus then
+      local parts = {}
+      for _, b in ipairs(bonus) do parts[#parts + 1] = (b.done and (GRN .. "erledigt|r ") or "") .. b.title .. " (" .. b.text .. ")" end
+      out[#out + 1] = { kind = "note", text = "Einmalig bei Dokimi (Barrens) oder Marcy Baker (Redridge): " .. table.concat(parts, ", dann ") .. "." }
+    end
+    for _, t in ipairs({ "c0", "c1", "cx", "none", "low", "done" }) do
       local b = buckets[t]
       if b then
         Head(t, CONT[t], nil)
@@ -1129,7 +1140,7 @@ local function Rows()
     if forge then
       out[#out + 1] = { kind = "note", text = ("Zum Vergleich Kiste fälschen (ab Freundlich, Forged Delivery Receipt für %d Gunst, %d Ruf): %s je Ruf."):format(Wr.FORGE_FAVOR, Wr.FORGE_REP, M(math.floor(forge + 0.5))) }
     end
-    out[#out + 1] = { kind = "note", text = "Jeder Writ geht einmal am Tag. Coin Pouch geschätzt (Journeyman 12s, Expert 36s, Artisan 74s)." }
+    out[#out + 1] = { kind = "note", text = "Jeder Writ geht je Charakter nur einmal (seit 08.12.). Coin Pouch geschätzt (Journeyman 24s, Expert 90s, Artisan 2g 24s; höchstens 1g, 2g 50s, 6g)." }
     if unknown > 0 then out[#out + 1] = { kind = "note", text = ("%d Writs mit unbekanntem Kunden: das Spiel zeigt ihn auf der Karte, beim Abgeben merkt Profitdon ihn sich."):format(unknown) } end
     if noPrice > 0 then out[#out + 1] = { kind = "note", text = ("%d Writs ohne Preis (Vollscan im AH füllt sie)."):format(noPrice) } end
   elseif tab == "debag" then

@@ -24,6 +24,8 @@ local TIP = {
     rates = "Raten: %s. Stufe: etwa Verzauberkunst %s (Faustregel).", tsm = "TSM sagt (nach Gebühr)", tsmOff = ", weicht stark ab",
     srcNow = "Suche eben", srcScan = "Scan vor %d min", srcOwn = "deine %d Würfe (CMaNGOS-Tabelle passt nicht dazu)",
     srcMix = "CMaNGOS mit %d eigenen Würfen gemischt (Tabelle zählt wie %d)",
+    writDone = "Writ schon erledigt (je Charakter nur einmal)", writLow = "Writ erst ab Stufe %d", writOpen = "Writ offen: %d Ruf",
+    writOthers = ", erledigt: %s",
   },
   enUS = {
     none = "AH: no offers known", day = "day", days = "days", notLast = "not in the last scan",
@@ -34,6 +36,8 @@ local TIP = {
     rates = "Rates: %s. Level: about Enchanting %s (rule of thumb).", tsm = "TSM says (after fee)", tsmOff = ", differs a lot",
     srcNow = "just searched", srcScan = "scan %d min ago", srcOwn = "your %d rolls (CMaNGOS table does not fit)",
     srcMix = "CMaNGOS mixed with %d own rolls (table counts as %d)",
+    writDone = "Writ already completed (once per character)", writLow = "Writ needs level %d", writOpen = "Writ open: %d reputation",
+    writOthers = ", completed: %s",
   },
 }
 ns.TipDE = TIP.deDE
@@ -98,6 +102,9 @@ end
 local function Lines(tip, id)
   if not ns.Opt("tooltip") or (tip ~= GameTooltip and tip ~= ItemRefTooltip) or not id then return end
   local T = ns.TipWords()
+  -- (Hotfix 08.12.2026, Blizzard: hard to see whether a writ was already completed) a writ item says it
+  local wl = ns.Writs and ns.Writs.TipLine and ns.Writs.TipLine(id, T)
+  if wl then tip:AddLine(wl) end
   local P, D = ns.Prices, ns.Deals
   local sell = P.Sell(id)
   local ah, src = ns.AHPrice(id)
