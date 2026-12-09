@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.75
+- Writs: Die Abgabeorte, die Profitdon beim Annehmen von der Karte und beim Abgeben gelernt hat, stehen jetzt in den Daten für alle. Damit kennt Profitdon den Ort aller 150 Writs (vorher fehlten 11). Ein Ort ohne bekannten Namen zeigt "Abgabe (x, y), Name unbekannt".
+
 ## 0.2.74
 - Writs: Der Tooltip einer Writ-Zeile war mit dem Angebotstext so breit wie der Bildschirm, die Werte standen ganz rechts. Angebot und Hinweis brechen jetzt um.
 

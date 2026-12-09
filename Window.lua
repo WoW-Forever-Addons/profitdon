@@ -1085,6 +1085,8 @@ local function Rows()
       local coords = e.x and e.x > 0 and (" (%.0f, %.0f)"):format(e.x, e.y or 0) or ""
       local from = e.learned and (" " .. GRN .. "gelernt|r") or e.origin == "d" and (" " .. MUT .. "(laut Beta, ungeprüft)|r") or ""
       local who = e.npc and e.npc ~= "" and (e.npc .. coords .. from)
+        -- (09.12.2026) a place from the map mark without a name: the place, the name unknown
+        or e.uiMap and e.x and e.x > 0 and ("Abgabe" .. coords .. " " .. MUT .. "(Name unbekannt)|r" .. from)
         or e.uiMap and (MUT .. "Kunde im Gebiet unbekannt|r" .. from)
         or (YEL .. "Kunde noch unbekannt|r")
       if not e.uiMap and e.npc then who = who .. " " .. MUT .. "(aus dem Angebot, Ort unbekannt)|r" end

@@ -41,7 +41,8 @@ function Wr.Rep(rank, base)
   return math.floor(base * (1 + Wr.RepPct() / 100))
 end
 -- where a customer comes from (Data/Writs.lua field 12)
-Wr.ORIGIN = { q = "Spieleraufnahmen", a = "ATT", d = "laut Beta, ungeprüft", karte = "Kartenmarkierung des Spiels" }
+Wr.ORIGIN = { q = "Spieleraufnahmen", a = "ATT", d = "laut Beta, ungeprüft", karte = "Kartenmarkierung des Spiels",
+  k = "Kartenmarkierung beim Annehmen (Spieler)", s = "Abgabe eines Spielers (Profitdon)" }
 Wr.RANK = { "Journeyman", "Expert", "Artisan" }
 Wr.FORGE_FAVOR, Wr.FORGE_REP = 15, 50
 
