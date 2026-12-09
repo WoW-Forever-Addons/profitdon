@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.71
+- Writs: Coin Pouch nach Daniels Messung (Expert etwa 2g 38s statt 90s geschätzt; Journeyman 95s, Artisan 5g 70s angenommen). Gold je Ruf sinkt damit deutlich, Expert-Writs bringen oft Gewinn.
+
 ## 0.2.70
 - Writs: Vermächtnis-Talent Diplomat wird mitgerechnet (bis +10 % Ruf), Profitdon liest dafür alle drei Vermächtnis-Bäume. Die Kette bei Dokimi und Marcy Baker wird über die Quest-IDs aus ATT erkannt, Shipping Label mit 2000 Ruf. Writs gelten jetzt für beide Fraktionen (ATT). Daten: Preise, Lernstufen, Händlerware und Writs aus der Datenrunde vom 09.12., Gunst der Kisten wieder da.
 

@@ -1140,7 +1140,7 @@ local function Rows()
     if forge then
       out[#out + 1] = { kind = "note", text = ("Zum Vergleich Kiste fälschen (ab Freundlich, Forged Delivery Receipt für %d Gunst, %d Ruf): %s je Ruf."):format(Wr.FORGE_FAVOR, Wr.FORGE_REP, M(math.floor(forge + 0.5))) }
     end
-    out[#out + 1] = { kind = "note", text = "Jeder Writ geht je Charakter nur einmal (seit 08.12.). Coin Pouch geschätzt (Journeyman 24s, Expert 90s, Artisan 2g 24s; höchstens 1g, 2g 50s, 6g)." }
+    out[#out + 1] = { kind = "note", text = "Jeder Writ geht je Charakter nur einmal (seit 08.12.). Coin Pouch: Expert gemessen etwa 2g 38s, Journeyman 95s und Artisan 5g 70s geschätzt (höchstens 1g, 2g 50s, 6g)." }
     -- (Daniel 09.12.2026) the Legacy talent Diplomat raises every reputation of the tab
     local dip = Wr.RepPct()
     out[#out + 1] = { kind = "note", text = dip > 0 and ("Ruf mit Vermächtnis Diplomat +%d %% gerechnet."):format(dip)

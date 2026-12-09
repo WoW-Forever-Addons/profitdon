@@ -20,9 +20,10 @@ local Wr = {}
 ns.Writs = Wr
 
 Wr.REP = { 175, 225, 300 }
--- Coin Pouch per rank in copper: Daniel's measures of 18.11.2026 (Journeyman 12s, Expert 36s, Artisan 74s 56c) times the
--- rise of the maximum on 08.12.2026 (x2, x2.5, x3); an estimate until Profitdon measures it
-Wr.POUCH = { 2400, 9000, 22368 }
+-- Coin Pouch per rank in copper (Daniel 09.12.2026, Bild: two Expert pouches after the hotfix 2g 40s 73c and 2g 36s 3c,
+-- about 95 % of the maximum 2g 50s): Expert the mean of the two, Journeyman and Artisan 95 % of their maximum (1g, 6g), not
+-- measured yet; an estimate until Profitdon measures it
+Wr.POUCH = { 9500, 23838, 57000 }
 -- the level a rank needs (08.12.2026)
 Wr.MIN_LEVEL = { 1, 20, 35 }
 -- the one-time chain (08.12.2026), quest ids from ATT 7c1aa95 (waylaid crates.lua, trade logistics.lua): Alliance at
