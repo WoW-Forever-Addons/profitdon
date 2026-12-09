@@ -69,6 +69,8 @@ function Wr.Customer(w)
   if type(seen) == "table" and seen[2] then return seen[1], seen[2], seen[3], seen[4], true, "selbst" end
   -- (18.11.2026) the game's map mark of the accepted writ quest (Wr.ScanLog): the place, the name of the data if any
   local poi = type(ns.db.writPOI) == "table" and ns.db.writPOI[w[1]]
+  -- (09.12.2026) marks learned before 0.2.73 may hold a neighbour's map: the zone of the data wins over another map
+  if type(poi) == "table" and poi[1] and w[9] and w[9] > 0 and poi[1] ~= w[9] then poi = nil end
   if type(poi) == "table" and poi[1] then return (w[8] ~= "" and w[8]) or nil, poi[1], poi[2], poi[3], true, "karte" end
   local text = type(ns.db.writText) == "table" and ns.db.writText[w[1]]
   if w[9] and w[9] > 0 then return w[8], w[9], w[10], w[11], nil, w[12] end
@@ -361,15 +363,27 @@ end
 -- the map mark of a writ quest in the log: uiMap, x, y (0-100), how ("karte" or "wegpunkt"); nil without one
 -- (18.11.2026, Daniel: 17 writs accepted, nothing found) second way: the quest's waypoint (C_QuestLog.GetNextWaypoint)
 local function Pct(v) return math.floor(v * 1000 + 0.5) / 10 end
+-- (Daniel 09.12.2026, Bild: Hastings unter Blasted Lands (23, 25), "hastings ist doch deadwind pass?") a zone map also
+-- lists the marks of its neighbours, in its own coordinates (Hastings, Deadwind Pass 47, 75, on the Blasted Lands map at
+-- 23, 25; Searing Gorge writs on Dun Morogh): every map is asked, the zone of the data wins when the mark is on it, else
+-- the mark nearest the middle of its map (a neighbour's mark sits at the edge)
 function Wr.FindPOI(quest)
   local QL = C_QuestLog
   if QL and QL.GetQuestsOnMap then
+    local w = Index()[quest]
+    local want = w and w[9] and w[9] > 0 and w[9] or nil
+    local best, bestD
     for _, m in ipairs(ZoneMaps()) do
       local list = ns.Call(QL.GetQuestsOnMap, m)
       for _, q in ipairs(type(list) == "table" and list or {}) do
-        if ns.Num(q.questID) == quest and q.x and q.y then return m, Pct(q.x), Pct(q.y), "karte" end
+        if ns.Num(q.questID) == quest and q.x and q.y then
+          if m == want then return m, Pct(q.x), Pct(q.y), "karte" end
+          local d = (q.x - 0.5) ^ 2 + (q.y - 0.5) ^ 2
+          if not bestD or d < bestD then best, bestD = { m, Pct(q.x), Pct(q.y) }, d end
+        end
       end
     end
+    if best then return best[1], best[2], best[3], "karte" end
   end
   if QL and QL.GetNextWaypoint then
     local m, x, y = ns.Call(QL.GetNextWaypoint, quest)

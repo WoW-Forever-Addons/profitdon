@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.73
+- Writs: Der Abgabeort von der Karte stand manchmal in der Nachbarzone (Hastings unter Blasted Lands statt Deadwind Pass, Searing-Gorge-Writs unter Dun Morogh), weil eine Zonenkarte auch die Markierungen der Nachbarn zeigt. Jetzt gewinnt die Zone der Daten, sonst die Markierung nahe der Kartenmitte; schon falsch gelernte Orte weichen der Datenzone.
+
 ## 0.2.72
 - Favor-Kisten: Vermächtnis-Talent Performance Bonus (Chance auf doppelte Gunst bei der Abgabe) wird gelesen und als erwartete Gunst in Gold je Gunst gerechnet; Hinweis im Reiter. Eine doppelte Abgabe verfälscht die gemessene Gunst einer Kiste nicht mehr.
 
