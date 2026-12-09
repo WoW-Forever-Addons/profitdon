@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.76
+- Writs: Daten mit Daniels Abgaberunde vom 09.12. (Egan, Caretaker Alen, Quartermaster Miranda Breechlock, An Old Tombstone für Ghostweave Vest).
+
 ## 0.2.75
 - Writs: Die Abgabeorte, die Profitdon beim Annehmen von der Karte und beim Abgeben gelernt hat, stehen jetzt in den Daten für alle. Damit kennt Profitdon den Ort aller 150 Writs (vorher fehlten 11). Ein Ort ohne bekannten Namen zeigt "Abgabe (x, y), Name unbekannt".
 
