@@ -1,4 +1,4 @@
-local Kit = LibStub("DonCore-1.0"):NewModule("Kit", 35)
+local Kit = LibStub("DonCore-1.0"):NewModule("Kit", 36)
 
 ---------------------------------------------------------------------------
 -- DonCore module "Kit" (minor 1, 01.11.2026, STYLEKIT_PLAN.md "Schritt 2"; minor 2, 02.11.2026: Kit.IconButton, the symbols from
@@ -82,7 +82,7 @@ local Kit = LibStub("DonCore-1.0"):NewModule("Kit", 35)
 ---------------------------------------------------------------------------
 if not Kit then return end -- the same or a newer Kit is loaded already
 local Core = LibStub("DonCore-1.0")
-Kit.VERSION = 35
+Kit.VERSION = 36
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local floor, ceil, max, min, abs, pi, sin, cos = math.floor, math.ceil, math.max, math.min, math.abs, math.pi, math.sin, math.cos
@@ -3756,6 +3756,9 @@ end
 -- CopyBox: one shared dialog to copy a text (export lines, reports, shopping lists): title, a hint line, the text marked,
 -- "Select all" and "Close". Kit.ShowCopy(title, hint, text, words) with words = { selectAll = "...", close = "..." } (the
 -- addon's translation; English otherwise). Returns the dialog (d.edit is the edit box).
+-- (minor 36, 10.12.2026, Profitdon: a shopping list pasted as text) words.onOk = function(text): the same box to paste or
+-- type into (typing changes the text, no length limit), buttons words.cancel ("Cancel") and words.ok ("OK"); OK closes
+-- the dialog and calls onOk with the box's text. Without onOk it is the copy box as before.
 ---------------------------------------------------------------------------
 function Kit.ShowCopy(title, hint, text, words)
   words = words or {}
@@ -3790,8 +3793,8 @@ function Kit.ShowCopy(title, hint, text, words)
     Call(d.edit, "SetTextColor", C.body[1], C.body[2], C.body[3], 1)
     Call(d.edit, "SetTextInsets", 6, 6, 6, 6)
     d.edit:SetScript("OnEscapePressed", function() d:Hide() end)
-    -- the text stays what was given: typing does not change it
-    d.edit:SetScript("OnTextChanged", function(self, user) if user and d.text then self:SetText(d.text) self:HighlightText() end end)
+    -- the text stays what was given: typing does not change it (minor 36: unless the box takes a text, d.onOk)
+    d.edit:SetScript("OnTextChanged", function(self, user) if user and d.text and not d.onOk then self:SetText(d.text) self:HighlightText() end end)
     Call(d.scroll, "SetScrollChild", d.edit)
     d.scroll:SetScript("OnMouseWheel", function(self, delta)
       local ok, cur = Call(self, "GetVerticalScroll")
@@ -3802,11 +3805,24 @@ function Kit.ShowCopy(title, hint, text, words)
     Kit._copy = d
   end
   d.text = text or ""
+  d.onOk = type(words.onOk) == "function" and words.onOk or nil
   d:SetTitle(title or "", nil)
-  d:SetButtons({
-    { text = words.selectAll or "Select all", onClick = function(dd) dd.edit:SetFocus() dd.edit:HighlightText() end },
-    { text = words.close or "Close", kind = "primary", onClick = function(dd) dd:Hide() end },
-  })
+  if d.onOk then
+    Call(d.edit, "SetMaxLetters", 0)
+    d:SetButtons({
+      { text = words.cancel or "Cancel", onClick = function(dd) dd:Hide() end },
+      { text = words.ok or "OK", kind = "primary", onClick = function(dd)
+        local f, ok, t = dd.onOk, Call(dd.edit, "GetText")
+        dd:Hide()
+        if f then f(ok and t or "") end
+      end },
+    })
+  else
+    d:SetButtons({
+      { text = words.selectAll or "Select all", onClick = function(dd) dd.edit:SetFocus() dd.edit:HighlightText() end },
+      { text = words.close or "Close", kind = "primary", onClick = function(dd) dd:Hide() end },
+    })
+  end
   d.hint:SetText(hint or "")
   d.edit:SetText(d.text)
   d:Show()

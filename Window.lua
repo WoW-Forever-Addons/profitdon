@@ -2224,7 +2224,7 @@ local function BuildWith()
   end)
   -- (Daniel 19.11.2026) the own lists: a button for its menu, the chips
   W.listEdit = UI.Button(lp, "Liste ...", { small = true, onClick = function() if LISTKEY[tab] then ns.ListMenu(LISTKEY[tab]) end end,
-    tooltip = "Liste", tooltipLines = { "Umbenennen oder löschen.", "Einträge: Rechtsklick auf einen Gegenstand oder Writ in einem Reiter." } })
+    tooltip = "Liste", tooltipLines = { "Umbenennen, löschen, als Text kopieren oder Text einfügen.", "Einträge: Rechtsklick auf einen Gegenstand oder Writ in einem Reiter." } })
   W.newList = W.chips:Add("slnew", "+ Neue Liste", nil, { add = true, onClick = function() ns.AskListName("Neue Liste", "", function(name)
     local l = ns.ShopLists.New(name)
     if l then ns.SyncListTabs() ns.SetTab(ListKey(l.id)) end
@@ -2723,6 +2723,9 @@ function ns.ListMenu(id)
       ns.SetTab(ListKey(own.id))
     end }
   end
+  -- (Daniel 10.12.2026: "Kann ich da was importieren?") the list as text, to pass on; an own list takes a pasted text
+  items[#items + 1] = { text = "Als Text kopieren (Export)", onClick = function() ns.ListExport(id) end }
+  if SL.Mine(l) then items[#items + 1] = { text = "Text einfügen (Import) ...", onClick = function() ns.ListImport(id) end } end
   for _, x in ipairs({
     { text = "Umbenennen ...", onClick = function()
       ns.AskListName("Liste umbenennen", l.name, function(name) if SL.Rename(id, name) then ns.SyncListTabs() ns.Refresh() end end)
@@ -2736,6 +2739,31 @@ function ns.ListMenu(id)
     end },
   }) do items[#items + 1] = x end
   ShowMenu(l.name, items)
+end
+
+-- (Daniel 10.12.2026) a list as text (ShopLists.ToText) in the copy window, all of it marked
+function ns.ListExport(id)
+  local l = ns.ShopLists.Get(id)
+  if not l then return nil end
+  return ns.ShowText("Liste \"" .. l.name .. "\" als Text", "Alles ist markiert: Strg+C kopiert es. Einfügen in eine eigene Liste: Liste ... > Text einfügen.", ns.ShopLists.ToText(id) or "")
+end
+-- pasted text onto an own list (ShopLists.Import); the chat says what came and which names were not found
+function ns.ListImport(id)
+  local SL = ns.ShopLists
+  local l = SL.Get(id)
+  if not (l and SL.Mine(l)) then return nil end
+  local hint = "Eine Zeile je Eintrag: Anzahl, Name oder Gegenstandslink, gern mit [Item-ID]; \"fest\" am Ende für eine feste Menge. Beispiel: 15 Elixir of Holy Power [21546]"
+  return ns.ShowText("Text einfügen in \"" .. l.name .. "\"", hint, "", function(text)
+    local res = SL.Import(id, text)
+    if not res then return end
+    ns.Print(("Liste \"%s\": %d neu, %d geändert."):format(l.name, res.added, res.changed))
+    if #res.missing > 0 then
+      ns.Print(("|cffff8080Nicht gefunden (%d):|r %s. Mit [Item-ID] angeben oder den Gegenstand einmal im AH suchen, dann noch einmal einfügen."):format(#res.missing, table.concat(res.missing, ", ")))
+    end
+    ns.SyncListTabs()
+    ns.SetTab(ListKey(id))
+    ns.Refresh()
+  end)
 end
 
 -- a small dialog for the name of a list

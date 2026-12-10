@@ -897,17 +897,21 @@ function ns.DiagText()
   return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 function ns.DiagShow()
-  local okKit, Kit = pcall(function() return LibStub("DonCore-1.0"):Get("Kit", 4) end)
-  if not (okKit and Kit and Kit.ShowCopy) then return false end
-  local text, opts = ns.DiagText(), { selectAll = "Alles markieren", close = "Schließen" }
-  local title, hint = "Profitdon Diagnose", "Alles ist markiert: Strg+C kopiert es, dann bei Claude einfügen."
+  return ns.ShowText("Profitdon Diagnose", "Alles ist markiert: Strg+C kopiert es, dann bei Claude einfügen.", ns.DiagText())
+end
+-- a text in the copy window; with onOk(text) the same window to paste into (DonCore Kit 36, Blizz 17; 10.12.2026,
+-- Einkaufsliste als Text). Returns the dialog, or nil when none could be shown.
+function ns.ShowText(title, hint, text, onOk)
+  local okKit, Kit = pcall(function() return LibStub("DonCore-1.0"):Get("Kit", onOk and 36 or 4) end)
+  if not (okKit and Kit and Kit.ShowCopy) then return nil end
+  local opts = { selectAll = "Alles markieren", close = "Schließen", cancel = "Abbrechen", ok = "Übernehmen", onOk = onOk }
   -- (Daniel 16.11.2026: "Gleich im neuen Stil") with blizzLook the game's dialog, else (or when it fails) the Kit's
   local UI, blizz = Kit, false
   if ns.LookKit then UI, blizz = ns.LookKit() end
-  if blizz and UI and UI.ShowCopy then
+  local okBz = not onOk or (pcall(function() return LibStub("DonCore-1.0"):Get("Blizz", 17) end) and LibStub("DonCore-1.0"):Get("Blizz", 17) ~= nil)
+  if blizz and okBz and UI and UI.ShowCopy then
     local ok, d = pcall(UI.ShowCopy, title, hint, text, opts)
-    if ok and d then return true end
+    if ok and d then return d end
   end
-  local d = Kit.ShowCopy(title, hint, text, opts)
-  return d and true or false
+  return Kit.ShowCopy(title, hint, text, opts)
 end

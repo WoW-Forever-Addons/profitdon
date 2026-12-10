@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.77
+- Einkaufslisten als Text: "Liste ..." > "Als Text kopieren (Export)" zeigt die Liste zum Kopieren, "Text einfügen (Import) ..." nimmt eingefügte Zeilen auf die Liste. Eine Zeile je Eintrag, z. B. "15 Elixir of Holy Power [21546]", "fest" am Ende für eine feste Menge. Name allein, Gegenstandslink, [Item-ID] oder #Item-ID gehen; nicht Gefundenes nennt der Chat.
+
 ## 0.2.76
 - Writs: Daten mit Daniels Abgaberunde vom 09.12. (Egan, Caretaker Alen, Quartermaster Miranda Breechlock, An Old Tombstone für Ghostweave Vest).
 

@@ -1,4 +1,4 @@
-local Bz = LibStub("DonCore-1.0"):NewModule("Blizz", 16)
+local Bz = LibStub("DonCore-1.0"):NewModule("Blizz", 17)
 if not Bz then return end
 
 ---------------------------------------------------------------------------
@@ -55,6 +55,8 @@ Bz.HEAD_RIGHT_GAP = 6
 -- (minor 16, 06.12.2026, Geardon "Stat weights", Daniel: "Besser wäre einfach ein Feld, um das reinzuschreiben") K.EditBox
 -- knows opts.decimals as the Kit's box (Kit 35): a number with a point or a comma, held between opts.min and opts.max,
 -- opts.onCommit(number) on Enter, Tab or leaving, no number or Esc: the old value back (the Options rows of kind "number")
+-- (minor 17, 10.12.2026, Profitdon: a shopping list pasted as text) K.ShowCopy knows words.onOk as the Kit's (Kit 36):
+-- the box takes typing and pasting, buttons words.cancel and words.ok, OK calls onOk(text)
 if Bz.light == nil then Bz.light = true end
 
 local function Try(f, ...)
@@ -3002,7 +3004,7 @@ function K.ShowCopy(title, hint, text, words)
     d.edit:SetFontObject("ChatFontNormal")
     if d.edit.SetTextInsets then d.edit:SetTextInsets(6, 6, 6, 6) end
     d.edit:SetScript("OnEscapePressed", function() d:Hide() end)
-    d.edit:SetScript("OnTextChanged", function(self, user) if user and d.text then self:SetText(d.text) self:HighlightText() end end)
+    d.edit:SetScript("OnTextChanged", function(self, user) if user and d.text and not d.onOk then self:SetText(d.text) self:HighlightText() end end)
     if d.scroll.SetScrollChild then d.scroll:SetScrollChild(d.edit) end
     d.scroll:SetScript("OnMouseWheel", function(self, delta)
       local cur = self.GetVerticalScroll and tonumber((self:GetVerticalScroll())) or 0
@@ -3012,11 +3014,24 @@ function K.ShowCopy(title, hint, text, words)
     Bz._copy = d
   end
   d.text = text or ""
+  d.onOk = type(words.onOk) == "function" and words.onOk or nil
   d:SetTitle(title or "")
-  d:SetButtons({
-    { text = words.selectAll or "Select all", onClick = function(dd) dd.edit:SetFocus() dd.edit:HighlightText() end },
-    { text = words.close or "Close", onClick = function(dd) dd:Hide() end },
-  })
+  if d.onOk then
+    if d.edit.SetMaxLetters then d.edit:SetMaxLetters(0) end
+    d:SetButtons({
+      { text = words.cancel or "Cancel", onClick = function(dd) dd:Hide() end },
+      { text = words.ok or "OK", onClick = function(dd)
+        local f, t = dd.onOk, dd.edit.GetText and dd.edit:GetText() or ""
+        dd:Hide()
+        if f then f(t) end
+      end },
+    })
+  else
+    d:SetButtons({
+      { text = words.selectAll or "Select all", onClick = function(dd) dd.edit:SetFocus() dd.edit:HighlightText() end },
+      { text = words.close or "Close", onClick = function(dd) dd:Hide() end },
+    })
+  end
   d.hint:SetText(hint or "")
   d.edit:SetText(d.text)
   d:Show()

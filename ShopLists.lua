@@ -258,3 +258,115 @@ function SL.ActiveEntries()
   local id = SL.active
   if id and SL.Get(id) then return SL.Entries(id) end
 end
+
+-- (Daniel 10.12.2026, a shopping list for a raid evening made outside the game: "Kann ich da was importieren?", "Ja,
+-- bauen") a list as text and back, to paste in or to pass on. One line per entry: "<n> <name> [<item id>]", a writ
+-- "[w<quest>]", " fest" at the end for a fixed amount. Reading takes more: an item link, "item:<id>", "[<id>]" or
+-- "#<id>", or only the name (found when the game knows the item: by its name, else among the items of the last scan,
+-- the bags, the recipes and the lists); the amount in front ("15", "15x", "15 x") or at the end ("x15"), none is 1.
+-- Empty lines and lines starting with "--" or "//" are left out.
+local function Trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+local function WritName(q)
+  local r = ns.Writs and ns.Writs.Recipe(q)
+  return r and r.item and ns.ItemInfo(r.item) or ("Writ " .. q)
+end
+function SL.ToText(id)
+  local l = SL.Get(id)
+  if not l then return nil end
+  local out = {}
+  for _, e in ipairs(l.items or {}) do
+    local name, tag
+    if e.writ then name, tag = WritName(e.writ), "w" .. e.writ
+    else name, tag = ns.ItemInfo(e.item) or ("Item " .. tostring(e.item)), tostring(e.item) end
+    out[#out + 1] = ("%d %s [%s]%s"):format(math.max(1, tonumber(e.n) or 1), name, tag, e.fixed and " fest" or "")
+  end
+  return table.concat(out, "\n")
+end
+
+-- one line: { n, fixed, kind, key } or, only a name, { n, fixed, name }; nil for a line without an entry
+function SL.ParseLine(line)
+  line = tostring(line or "")
+  local link = tonumber(line:match("|Hitem:(%d+)"))
+  line = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("\t", " ")
+  line = Trim(line)
+  if line == "" or line:find("^%-%-") or line:find("^//") then return nil end
+  local p = { n = 1 }
+  local low = line:lower()
+  if low:find("%sfest$") or low:find("%sfixed$") then p.fixed = true line = Trim(line:gsub("%s+%a+$", "")) end
+  local n, rest = line:match("^(%d+)%s*[xX]?%s+(.+)$")
+  if not n then
+    rest, n = line:match("^(.-)%s+[xX]%s*(%d+)$")
+  end
+  if n then p.n = math.max(1, math.floor(tonumber(n) or 1)) line = rest end
+  local writ = tonumber(line:match("%[[wW](%d+)%]"))
+  local item = link or tonumber(line:match("item:(%d+)")) or tonumber(line:match("%[(%d+)%]")) or tonumber(line:match("#(%d+)"))
+  if writ then p.kind, p.key = "writ", writ
+  elseif item then p.kind, p.key = "item", item
+  else
+    local name = Trim(line:gsub("^%[", ""):gsub("%]$", ""))
+    if name == "" then return nil end
+    p.name = name
+  end
+  return p
+end
+
+-- name (lower case) -> item id of the items the game knows now (no load is asked for: thousands of items in one go)
+function SL.NameIndex()
+  local GI = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
+  local idx, seen = {}, {}
+  local function add(id)
+    id = tonumber(id)
+    if not id or seen[id] then return end
+    seen[id] = true
+    local n = ns.Call(GI, id)
+    if type(n) == "string" then
+      local k = n:lower()
+      if not idx[k] then idx[k] = id end
+    end
+  end
+  local st = ns.Prices and ns.Prices.Store()
+  for id in pairs(st and st.i or {}) do add(id) end
+  for id in pairs(ns.Bags and ns.Bags() or {}) do add(id) end
+  for _, r in pairs(ns.CRAFTS or {}) do
+    add(r[3])
+    for rid in tostring(r[5] or ""):gmatch("(%d+):") do add(rid) end
+  end
+  for _, l in ipairs(Store()) do for _, e in ipairs(l.items or {}) do add(e.item) end end
+  return idx
+end
+local function IdOfName(name, idx)
+  local GI = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
+  local _, link = ns.Call(GI, name)
+  local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+  if id then return id end
+  return idx and idx[name:lower()]
+end
+
+-- the lines of a text onto a list: new entries, or an entry there takes the amount and stock/fixed of the line.
+-- Returns { added, changed, missing = { names } } (nil without the list).
+function SL.Import(id, text)
+  if not SL.Get(id) then return nil end
+  local res, idx = { added = 0, changed = 0, missing = {} }, nil
+  for line in (tostring(text or "") .. "\n"):gmatch("(.-)\r?\n") do
+    local p = SL.ParseLine(line)
+    if p then
+      local kind, key = p.kind, p.key
+      if not key then
+        key = IdOfName(p.name)
+        if not key then
+          idx = idx or SL.NameIndex()
+          key = IdOfName(p.name, idx)
+        end
+        kind = "item"
+      end
+      local e, had
+      if key then e, had = SL.Add(id, kind, key, p.n, p.fixed) end
+      if e then
+        if had then e.fixed = p.fixed or nil res.changed = res.changed + 1 else res.added = res.added + 1 end
+      else
+        res.missing[#res.missing + 1] = p.name or Trim(line)
+      end
+    end
+  end
+  return res
+end
