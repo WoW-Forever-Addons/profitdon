@@ -1408,8 +1408,15 @@ local function Primary()
     end
     -- (13.11.2026) a Favor crate: back to the crates
     if h.tracked then return nil end -- (15.11.2026) tracked in the profession window: made in the Herstellfenster
+    -- (Daniel 10.12.2026, Bild: "Skill.lua:74: table index is nil" nach Klick auf "In Skillen öffnen" bei Elixir of
+    -- Fortitude der Liste "Tank Raid") an item of an own list has no character and no recipe: it is searched in the AH
+    if h.listId and h.listKind ~= "writ" then
+      local name = h.listKind == "item" and ns.ItemInfo(h.listKey)
+      return name and { text = "Im AH suchen", onClick = function() W.headSel = nil ns.AHFind(name) end } or nil
+    end
     if h.favor then return { text = "Favor-Kisten öffnen", onClick = function() W.headSel = nil ns.SetTab("crates") end } end
     if h.writ then return { text = "Writs öffnen", onClick = function() W.headSel = nil ns.SetTab("writs") end } end
+    if not (h.char and h.prof) then return nil end
     return { text = "In Skillen öffnen", onClick = function()
       local Sk = ns.Skill
       Sk.SetChar(h.char) Sk.SetProf(h.char, h.prof)
@@ -1474,6 +1481,7 @@ local function Primary()
     return buy
   end
 end
+ns.WindowPrimary = Primary -- (tests)
 
 -- (Fenstercheck 24.11.2026, Bild b6 s0056: the text of an own list ended in "Se...") a long text of the bar in two lines:
 -- split after a ". ", ": " or "; " where the longer of the two lines is shortest (the sub line below the title)

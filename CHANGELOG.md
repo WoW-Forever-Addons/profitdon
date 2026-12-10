@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.78
+- Einkaufsliste: Ein gewählter Gegenstand einer eigenen Liste bot unten "In Skillen öffnen" an und warf beim Klick einen Lua-Fehler (Skill.lua:74). Dort steht jetzt "Im AH suchen".
+
 ## 0.2.77
 - Einkaufslisten als Text: "Liste ..." > "Als Text kopieren (Export)" zeigt die Liste zum Kopieren, "Text einfügen (Import) ..." nimmt eingefügte Zeilen auf die Liste. Eine Zeile je Eintrag, z. B. "15 Elixir of Holy Power [21546]", "fest" am Ende für eine feste Menge. Name allein, Gegenstandslink, [Item-ID] oder #Item-ID gehen; nicht Gefundenes nennt der Chat.
 
