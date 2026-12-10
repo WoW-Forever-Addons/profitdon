@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.79
+- Einkaufsliste: Liegt jedes Angebot über der Preisgrenze der Liste, zeigt die Leiste jetzt "Trotzdem kaufen: 4 ab 60s 50c". Der Klick kauft die fehlende Menge zum Livepreis, die billigsten zuerst. Vorher stand dort nur "Nichts mehr bis ... je Stück".
+
 ## 0.2.78
 - Einkaufsliste: Ein gewählter Gegenstand einer eigenen Liste bot unten "In Skillen öffnen" an und warf beim Klick einen Lua-Fehler (Skill.lua:74). Dort steht jetzt "Im AH suchen".
 

@@ -83,7 +83,7 @@ function ns.Select(entry, kind, keepWant)
     B.want, B.wantAuto = left >= 1 and left or nil, nil
   end
   B.armed, B.entry, B.kind, B.id = nil, entry, kind, entry and entry.id
-  B.state, B.plan, B.msg, B.retried = "idle", nil, nil, nil
+  B.state, B.plan, B.msg, B.retried, B.over = "idle", nil, nil, nil, nil
   B.ladder, B.itemOffers, B.maxQty, B.avail = nil, nil, nil, nil
   if not entry then notify() return end
   if not ns.ScanState.open then B.msg = "Dafür das Auktionshaus öffnen." notify() return end
@@ -190,6 +190,7 @@ local function PlanCommodity()
     if p then own[p] = (own[p] or 0) + mine end
   end
   B.ownOffers = B.kind == "ah" and next(own) and own or nil
+  B.over = nil
   local maxUnit = MaxUnit(B.kind, id, B.entry)
   if not maxUnit or B.kind == "de" then B.plan, B.msg = nil, "Keine Stapelware." return end
   local spend, byMoney = SpendOne(res[1] and res[1].unitPrice)
@@ -253,7 +254,14 @@ local function PlanCommodity()
     B.msg = B.kind == "mats" and ("Nichts mehr bis " .. ns.Money(maxUnit) .. " je Stück.") or "Nichts mehr unter dem Grenzpreis."
     if res[1] and res[1].unitPrice and res[1].unitPrice <= maxUnit and res[1].unitPrice > spend then
       B.msg = byMoney and "Nicht genug Gold." or "Teurer als der Höchstbetrag je Klick."
-    elseif res[1] and res[1].unitPrice and res[1].unitPrice > maxUnit then Gone()
+    elseif res[1] and res[1].unitPrice and res[1].unitPrice > maxUnit then
+      -- (Daniel 10.12.2026, Bild Frost Oil 60s 50c, Grenze 52s 38c: "aber wenn ich es doch kaufen will?", gewählt "Knopf
+      -- Trotzdem kaufen") a row of the shopping list over its limit: the bar offers to buy what is missing at the live price
+      if B.kind == "mats" and (qtyCap or 0) >= 1 then
+        B.over = { qty = math.floor(qtyCap), price = res[1].unitPrice, limit = maxUnit }
+        B.msg = ("Billigstes jetzt %s je Stück, über der Grenze %s."):format(ns.Money(res[1].unitPrice), ns.Money(maxUnit))
+      end
+      Gone()
     elseif not res[1] then B.msg = "Keine Angebote gefunden. Zeile nochmal anklicken." end
   end
 end
@@ -578,6 +586,16 @@ function ns.BuyNow()
     ns.After(0.6, function() if B.entry then ns.Select(B.entry, B.kind) end end)
   end
   notify()
+end
+
+-- (Daniel 10.12.2026) "Trotzdem kaufen": the missing amount as if typed (no price limit), then the purchase as with
+-- "Kaufen" (from confirmAbove the second click with the total)
+function ns.BuyOver()
+  local o = B.over
+  if not (o and B.entry and B.kind == "mats") then return false end
+  ns.SetWant(o.qty)
+  if B.plan and B.state == "ready" then return ns.BuyNow() end
+  return false
 end
 
 -- the amount typed in the bar: plan again from the offers already found, else search again (Enter)

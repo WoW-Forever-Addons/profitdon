@@ -1461,6 +1461,13 @@ local function Primary()
     elseif p and p.post then label = ("Einstellen: %d zu %s"):format(p.qty, M(p.unit))
     elseif p then label = "Kaufen: " .. M(p.price) end
     local buy = { text = label, kind = "primary", disabled = not (p and B.state == "ready"), onClick = function() ns.BuyNow() end }
+    -- (Daniel 10.12.2026: "aber wenn ich es doch kaufen will?") nothing under the limit: buy at the live price anyway
+    local o = B.over
+    if not p and o and B.state == "ready" and B.kind == "mats" then
+      buy = { text = ("Trotzdem kaufen: %d ab %s"):format(o.qty, M(o.price)), kind = "primary", onClick = function() ns.BuyOver() Draw() end,
+        tooltip = { "Über der Grenze", { ("Billigstes Angebot %s je Stück, Grenze %s (gerechneter Preis plus 25 %%)."):format(M(o.price), M(o.limit)),
+          "Kauft die fehlende Menge zum Livepreis, die billigsten zuerst." } } }
+    end
     -- (Daniel 13.11.2026: "auch auf die einkaufsliste zu packen? also einmal die crate dann die mats dazu") the chosen crate
     -- goes on the shopping list with its bundle
     if tab == "crates" and B.entry and B.kind == "crate" then
