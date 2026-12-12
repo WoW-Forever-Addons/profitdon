@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.80
+- Daten aktualisiert (Datenrunde 12.12.): Lehrerpreise, Rezepte, Händlerwaren, Writs und Startpreise aus den neuesten Quellen (All The Things 12.12., ForeverDB 0.90.1) und den Aufnahmen der Spieler.
+
 ## 0.2.79
 - Einkaufsliste: Liegt jedes Angebot über der Preisgrenze der Liste, zeigt die Leiste jetzt "Trotzdem kaufen: 4 ab 60s 50c". Der Klick kauft die fehlende Menge zum Livepreis, die billigsten zuerst. Vorher stand dort nur "Nichts mehr bis ... je Stück".
 
