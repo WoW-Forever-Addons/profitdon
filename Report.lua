@@ -264,6 +264,21 @@ ns.On("OWNED_AUCTIONS_UPDATED", function()
   R.SyncOwned(list)
   ns.Fact("ownedSync", ("%d aktive eigene Auktionen übernommen"):format(#list))
 end)
+-- (Daniel 14.12.2026, Elixir of the Grizzly "kaum", -100 %) units of an item still running at the AH, all characters:
+-- posted through Profitdon, not sold yet, run time not over. The own sale rate (Market.OwnRate) leaves them out.
+function R.Running(id)
+  local all, now, n = ns.db and type(ns.db.report) == "table" and ns.db.report, time(), 0
+  if not all then return 0 end
+  for _, r in pairs(all) do
+    if type(r) == "table" and type(r.posted) == "table" then
+      for _, p in ipairs(r.posted) do
+        if p[1] == id and (p[2] or 0) > 0 and now - (p[4] or 0) < (p[5] or 24) * 3600 then n = n + p[2] end
+      end
+    end
+  end
+  return n
+end
+
 local function SoldPosted(id, qty)
   local r = Store()
   for _, p in ipairs(r.posted) do

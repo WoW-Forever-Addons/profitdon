@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.81
+- Absatz: Eben eingestellte, noch laufende Auktionen zählen nicht mehr als unverkauft. Vorher machten 20 frisch eingestellte Stück die eigene Verkaufsquote 0 %, das Rezept stand auf "kaum" und -100 % Gewinn, obwohl der Markt hunderte am Tag verkauft. Gezählt wird jetzt erst, was verkauft oder abgelaufen ist.
+
 ## 0.2.80
 - Daten aktualisiert (Datenrunde 12.12.): Lehrerpreise, Rezepte, Händlerwaren, Writs und Startpreise aus den neuesten Quellen (All The Things 12.12., ForeverDB 0.90.1) und den Aufnahmen der Spieler.
 

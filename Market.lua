@@ -161,11 +161,17 @@ function M.ForgetOwned() ownT = nil end
 -- (Daniel 14.11.2026, block 6) the own sale rate: units sold of units posted through Profitdon (ProfitdonDB.sold), from
 -- demOwnMin posted units on; rate, posted, sold, sold a day since the first posting. Postings still running count as not
 -- sold yet, sales of what was posted by hand count as sold: capped at 1.
+-- (Daniel 14.12.2026, Bild Elixir of the Grizzly: "das passt doch nicht?") offers still running are not unsold: 20 just
+-- posted made the rate 0 %, "kaum" and -100 % beside a market selling 600 a day. Only settled units count (posted less the
+-- ones still running, ns.Report.Running), from demOwnMin of them on.
 function M.OwnRate(id)
   local e = ns.db and type(ns.db.sold) == "table" and ns.db.sold[id]
-  if type(e) ~= "table" or (e[1] or 0) < ns.Opt("demOwnMin") then return nil end
+  if type(e) ~= "table" then return nil end
+  local running = ns.Report and ns.Report.Running and ns.Report.Running(id) or 0
+  local settled = math.max(0, (e[1] or 0) - running)
+  if settled < ns.Opt("demOwnMin") then return nil end
   local days = math.max(1, (time() - (e[4] or time())) / 86400)
-  return math.min(1, (e[2] or 0) / e[1]), e[1], e[2] or 0, (e[2] or 0) / days
+  return math.min(1, (e[2] or 0) / settled), e[1], e[2] or 0, (e[2] or 0) / days
 end
 function M.Demand(id, key)
   local P = ns.Prices
