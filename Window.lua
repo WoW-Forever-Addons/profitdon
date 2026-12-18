@@ -1662,6 +1662,11 @@ local function DrawStatus()
     if not mins then age = RED .. age .. "|r"
     elseif mins >= 120 then age = RED .. age .. "Preise alt, neu scannen. |r"
     elseif mins >= 30 then age = YEL .. age .. "Preise älter. |r" end
+    -- (Daniel 18.12.2026) a part the server sent: the prices are those of the last full scan
+    if L.partial then
+      age = YEL .. ("Teilscan vor %d min (nur %s von %s Auktionen), Preise vom vollen Scan vor %s. |r"):format(floor(mins or 0),
+        Kit.Thousands(L.n or 0), Kit.Thousands(L.partial), L.partialT and (time() - L.partialT >= 7200 and ("%d h"):format(floor((time() - L.partialT) / 3600)) or ("%d min"):format(floor((time() - L.partialT) / 60))) or "?")
+    end
     status = age .. (wait > 0 and ("Nächster Vollscan in %d min."):format(math.ceil(wait / 60)) or "")
     if ns.Prices.TSMReady() then status = status .. " TSM an." end
     -- (Daniel 16.11.2026) the scan of one profession: its progress, afterwards how long ago

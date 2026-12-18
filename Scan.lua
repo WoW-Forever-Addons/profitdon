@@ -410,8 +410,8 @@ end
 local function Publish()
   local pending = 0
   for _, n in pairs(raw.pend) do pending = pending + n end
-  ns.lists = { vendor = Sorted(raw.vmap), de = Sorted(raw.dmap), pending = pending, key = raw.key, t = raw.t, n = raw.n }
-  local keep = { key = raw.key, t = raw.t, n = raw.n }
+  ns.lists = { vendor = Sorted(raw.vmap), de = Sorted(raw.dmap), pending = pending, key = raw.key, t = raw.t, n = raw.n, partial = raw.partial, partialT = raw.partialT }
+  local keep = { key = raw.key, t = raw.t, n = raw.n, partial = raw.partial, partialT = raw.partialT }
   for _, k in ipairs({ "vendor", "de" }) do
     keep[k] = {}
     for i = 1, math.min(300, #ns.lists[k]) do keep[k][i] = ns.lists[k][i] end
@@ -542,6 +542,9 @@ local function Finished()
   S.phase = "done"
   local L = ns.lists
   S.msg = (S.passive and "Mitgelesen: " or "") .. ("%d Auktionen gelesen. Unter Händlerpreis %d, zum Entzaubern %d."):format(raw.n, #L.vendor, #L.de)
+  if raw.partial then
+    S.msg = S.msg .. (" Teilscan: der Server schickte nur %d von zuletzt %d Auktionen, die Preise bleiben vom letzten vollen Scan."):format(raw.n, raw.partial)
+  end
   ns.Print(S.msg)
   if T then
     T.mem1 = Mem()
@@ -550,19 +553,33 @@ local function Finished()
   end
   -- (18.12.2026) whether the game's update event came and how often the count grew while reading
   ns.Fact("scan", ("%d Auktionen, %.1f s, %s%s%s"):format(raw.n, GetTime() - (S.startT or GetTime()), S.passive and "mitgelesen" or "eigener Scan",
-    S.evt and "" or ", ohne Ereignis", S.grew and (", beim Lesen %d mal gewachsen"):format(S.grew) or ""))
+    (S.evt and "" or ", ohne Ereignis") .. (raw.partial and (", Teilscan (voll %d)"):format(raw.partial) or ""), S.grew and (", beim Lesen %d mal gewachsen"):format(S.grew) or ""))
   ns.Fact("scanTimes", ns.ScanTimes())
   if rerun then rerun = nil ns.ComputeLater(notify)
   elseif raw.lateSeen then for id in pairs(raw.pend) do Late(id) end end -- item info came while the lists were worked out
   notify()
 end
 
+-- (Daniel 18.12.2026, 3072 auctions after 35 s without the event, the scan before 358000: chosen "Teilscan erkennen")
+-- a scan with less than a quarter of the last saved full scan of this auction house (at most 7 days old) is a part
+-- the server sent: it does not replace the saved prices nor the price history, and the market does not count what is
+-- missing as sold. The lists (vendor, disenchant) come from its offers all the same. Returns the full scan's count.
+local PARTIAL_DAYS = 7
+function ns.ScanPartial(key, n)
+  local ref = type(ns.db.ah) == "table" and ns.db.ah[key]
+  local rn, rt = type(ref) == "table" and tonumber(ref.n), type(ref) == "table" and tonumber(ref.t)
+  if rn and rt and time() - rt < PARTIAL_DAYS * 86400 and n * 4 < rn then return rn, rt end
+end
+
 local function Finish()
   raw.asked = nil
   raw.t = time()
+  raw.partial, raw.partialT = ns.ScanPartial(raw.key, raw.n)
   StepTo("agg") ns.Aggregate()
-  StepTo("save") ns.Prices.SaveScan(raw.key, raw.agg, raw.n, Pause)
-  StepTo("market") if ns.Market then ns.Market.Update(raw, Pause) end
+  if not raw.partial then
+    StepTo("save") ns.Prices.SaveScan(raw.key, raw.agg, raw.n, Pause)
+    StepTo("market") if ns.Market then ns.Market.Update(raw, Pause) end
+  end
   StepTo("compute") ns.Compute()
 end
 
@@ -721,7 +738,7 @@ end)
 ns.OnInit(function()
   local k = ns.db.lastLists
   if type(k) == "table" and k.t and time() - k.t < 2 * 3600 and k.key == ns.Prices.StoreKey() then
-    ns.lists = { vendor = k.vendor or {}, de = k.de or {}, pending = 0, key = k.key, t = k.t, n = k.n, restored = true }
+    ns.lists = { vendor = k.vendor or {}, de = k.de or {}, pending = 0, key = k.key, t = k.t, n = k.n, restored = true, partial = k.partial, partialT = k.partialT }
     for _, l in pairs({ ns.lists.vendor, ns.lists.de }) do for _, e in ipairs(l) do e.gone = nil end end
   end
 end)

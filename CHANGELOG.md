@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.84
+- Vollscan: Schickt der Server nur einen kleinen Teil (unter einem Viertel des letzten vollen Scans der letzten 7 Tage), gilt der Scan als Teilscan. Die Preise und der Preisverlauf bleiben dann vom letzten vollen Scan, fehlende Angebote zählen nicht als verkauft, und die Statuszeile sagt es gelb dazu.
+
 ## 0.2.83
 - Vollscan: Liefert das Spiel die Auktionen langsam (etwa kurz nach dem Einloggen), las Profitdon nur die ersten 2.048 oder 4.096 und hielt das für alles. Jetzt wartet der Scan, bis wirklich nichts mehr nachkommt, und liest Auktionen, die während des Lesens noch eintreffen, mit.
 
