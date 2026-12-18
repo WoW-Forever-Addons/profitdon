@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.83
+- Vollscan: Liefert das Spiel die Auktionen langsam (etwa kurz nach dem Einloggen), las Profitdon nur die ersten 2.048 oder 4.096 und hielt das für alles. Jetzt wartet der Scan, bis wirklich nichts mehr nachkommt, und liest Auktionen, die während des Lesens noch eintreffen, mit.
+
 ## 0.2.82
 - Daten aktualisiert (Datenrunde 15.12.): Lehrerpreise, Rezepte, Händlerwaren, Writs und Startpreise aus den neuesten Quellen (All The Things 15.12.) und den Aufnahmen der Spieler.
 

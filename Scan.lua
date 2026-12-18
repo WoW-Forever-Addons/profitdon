@@ -11,6 +11,14 @@ local _, ns = ...
 local S = { phase = "idle", open = false, done = 0, total = 0 }
 ns.ScanState = S
 local FULL_EVERY, SETTLE, TIMEOUT = 15 * 60, 1.5, 120
+-- (Daniel 18.12.2026, Bild "Scan vor 3 min, 2.048 Auktionen"; diag: 4096 and 2048 auctions after 7 s of waiting, scans
+-- before read 358000 to 397000 after about 50 s) the game sends the list in pieces of 2048; right after the login the
+-- pieces came slowly, the count stood still for 1.5 s without the update event and the reading took the first pieces
+-- for all. Without the event the count must now stand still for POLL_SETTLE seconds, and a count that grows while
+-- reading is read on: the reading ends only when the count has been quiet that long (SETTLE after the event)
+-- a count on a piece's border (a multiple of PIECE) may be followed by more pieces: it waits POLL_SETTLE, event or not
+local POLL_SETTLE, PIECE = 15, 2048
+local function Quiet(n, evt) if not evt or n % PIECE == 0 then return POLL_SETTLE end return SETTLE end
 -- (Daniel 08.11.2026, 268000 auctions: the game nearly froze after the scan, then stuttered for a while) all work of the
 -- scan in slices of at most BUDGET ms per frame; reading at most READ_MAX auctions per frame
 -- (Daniel 14.11.2026, 223000 auctions: "während des Ladens ist der rechner guuut am arbeiten und das spiel ruckelt"; diag:
@@ -540,7 +548,9 @@ local function Finished()
     if T.finT0 then T.finS = GetTime() - T.finT0 end
     T.req = raw.requested or 0
   end
-  ns.Fact("scan", ("%d Auktionen, %.1f s, %s"):format(raw.n, GetTime() - (S.startT or GetTime()), S.passive and "mitgelesen" or "eigener Scan"))
+  -- (18.12.2026) whether the game's update event came and how often the count grew while reading
+  ns.Fact("scan", ("%d Auktionen, %.1f s, %s%s%s"):format(raw.n, GetTime() - (S.startT or GetTime()), S.passive and "mitgelesen" or "eigener Scan",
+    S.evt and "" or ", ohne Ereignis", S.grew and (", beim Lesen %d mal gewachsen"):format(S.grew) or ""))
   ns.Fact("scanTimes", ns.ScanTimes())
   if rerun then rerun = nil ns.ComputeLater(notify)
   elseif raw.lateSeen then for id in pairs(raw.pend) do Late(id) end end -- item info came while the lists were worked out
@@ -607,20 +617,16 @@ local function onUpdate(_, dt)
   end
   if not S.open then return fail("Auktionshaus geschlossen, Scan abgebrochen.") end
   if InCombat() then S.msg = "Pause: im Kampf." return end
+  -- the count the game holds now; S.polledAt: when it last changed
+  local n = math.floor(ns.Num(ns.Call(ns.AH.GetNumReplicateItems)) or 0)
+  if n ~= S.polled then S.polled, S.polledAt = n, elapsed end
   if S.phase == "waiting" then
     -- (Daniel 06.11.2026, 95000 auctions: "der bricht irgendwann ab") the update event can come late or not at all: from 5 s on
-    -- the count is polled too; when it stays the same for SETTLE seconds the reading starts without the event
-    if not S.lastUpdate and elapsed >= 5 then
-      local n = ns.Num(ns.Call(ns.AH.GetNumReplicateItems)) or 0
-      if n > 0 then
-        if n ~= S.polled then S.polled, S.polledAt = n, elapsed
-        elseif elapsed - (S.polledAt or elapsed) >= SETTLE then S.lastUpdate = elapsed - SETTLE end
-      end
-    end
-    if S.lastUpdate and elapsed - S.lastUpdate >= SETTLE then
-      local n = ns.Num(ns.Call(ns.AH.GetNumReplicateItems)) or 0
+    -- a count that stays the same for POLL_SETTLE seconds starts the reading without the event (18.12.2026: was SETTLE)
+    if not S.lastUpdate and elapsed >= 5 and n > 0 and elapsed - S.polledAt >= POLL_SETTLE then S.lastUpdate = elapsed - SETTLE end
+    if S.lastUpdate and elapsed - math.max(S.lastUpdate, S.evt and S.polledAt or -1) >= SETTLE then
       if n == 0 then return fail("Das Auktionshaus hat keine Auktionen geschickt (leer oder vom Spiel noch gesperrt). Knopf ist wieder frei.") end
-      S.phase, S.total, S.done = "reading", math.floor(n), 0
+      S.phase, S.total, S.done = "reading", n, 0
       if T then T.waitS, T.readT0, T.readFrames = elapsed, GetTime(), 0 end
     elseif elapsed > TIMEOUT then
       return fail("Keine Antwort vom Auktionshaus nach 2 min (das Spiel sperrt den Vollscan wohl noch). Knopf ist wieder frei.")
@@ -628,10 +634,14 @@ local function onUpdate(_, dt)
       S.msg = ("Warte auf das Auktionshaus... %d s"):format(math.floor(elapsed))
     end
   elseif S.phase == "reading" then
+    if n > S.total then S.total, S.grew = n, (S.grew or 0) + 1 end -- (18.12.2026) more pieces came: read on
     readChunk()
     if T then T.readFrames = (T.readFrames or 0) + 1 end
     S.msg = ("Lese %d / %d"):format(S.done, S.total)
-    if S.done >= S.total then
+    local quiet = elapsed - math.max(S.evt and S.lastUpdate or -1, S.polledAt)
+    if S.done >= S.total and quiet < Quiet(S.total, S.evt) then
+      S.msg = ("Lese %d / %d, warte auf weitere Auktionen..."):format(S.done, S.total)
+    elseif S.done >= S.total then
       S.phase, S.msg = "finishing", "Werte aus..."
       if T then T.readS, T.finT0 = GetTime() - (T.readT0 or GetTime()), GetTime() end
       if job then job = nil jobber:SetScript("OnUpdate", nil) end -- an older recompute: the new scan replaces it
@@ -660,7 +670,7 @@ local function Begin(passive)
   S.startT = GetTime()
   S.phase, S.done, S.total, S.msg, S.passive = "waiting", 0, 0, passive and "Lese den Vollscan eines anderen Addons mit..." or "Frage alle Auktionen ab...", passive
   S.lastUpdate = passive and 0 or nil
-  S.polled, S.polledAt = nil, nil
+  S.polled, S.polledAt, S.evt, S.grew = nil, nil, passive or nil, nil
   S.prevScan = LastScan()
   SetLastScan(time())
   driver:SetScript("OnUpdate", Guarded)
@@ -686,7 +696,7 @@ function ns.StartScan()
 end
 
 ns.On("REPLICATE_ITEM_LIST_UPDATE", function()
-  if S.phase == "waiting" or S.phase == "reading" then S.lastUpdate = elapsed return end
+  if S.phase == "waiting" or S.phase == "reading" then S.lastUpdate, S.evt = elapsed, true return end
   if S.phase == "finishing" or not S.open or ns.ScanWait() > 0 then return end
   Begin(true)
   notify()
