@@ -564,17 +564,22 @@ end
 -- a scan with less than a quarter of the last saved full scan of this auction house (at most 7 days old) is a part
 -- the server sent: it does not replace the saved prices nor the price history, and the market does not count what is
 -- missing as sold. The lists (vendor, disenchant) come from its offers all the same. Returns the full scan's count.
-local PARTIAL_DAYS = 7
-function ns.ScanPartial(key, n)
-  local ref = type(ns.db.ah) == "table" and ns.db.ah[key]
-  local rn, rt = type(ref) == "table" and tonumber(ref.n), type(ref) == "table" and tonumber(ref.t)
-  if rn and rt and time() - rt < PARTIAL_DAYS * 86400 and n * 4 < rn then return rn, rt end
+-- (Daniel 18.12.2026, DEDEL2K5: the yardstick 48128 was itself cut off) the yardstick comes from ns.Prices.ScanRef: the
+-- best full scan of 7 days, never a count on a 1024 border. cut: this scan ended without the event on such a border, so
+-- it was most likely cut off too: it is a part as soon as the saved scan or the yardstick is larger.
+function ns.ScanPartial(key, n, cut)
+  local rn, rt, sn, st = ns.Prices.ScanRef(key)
+  if rn and n * 4 < rn then return rn, rt end
+  if cut then
+    if sn and (not rn or sn > rn) then rn, rt = sn, st end
+    if rn and n < rn then return rn, rt end
+  end
 end
 
 local function Finish()
   raw.asked = nil
   raw.t = time()
-  raw.partial, raw.partialT = ns.ScanPartial(raw.key, raw.n)
+  raw.partial, raw.partialT = ns.ScanPartial(raw.key, raw.n, not S.evt and raw.n > 0 and raw.n % 1024 == 0)
   StepTo("agg") ns.Aggregate()
   if not raw.partial then
     StepTo("save") ns.Prices.SaveScan(raw.key, raw.agg, raw.n, Pause)

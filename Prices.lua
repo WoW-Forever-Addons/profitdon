@@ -347,8 +347,33 @@ function P.RowTime(id, key)
   return st and ((st.pt and st.pt[id]) or st.t) or nil
 end
 
+-- (Daniel 18.12.2026, DEDEL2K5: the yardstick for a full scan was itself a cut scan of 48128 = 47 x 1024 auctions)
+-- the full scan a new scan is measured by (Scan.lua ns.ScanPartial): the largest of the saved scan and the best one kept
+-- with it, at most 7 days old. A count that is a multiple of 1024 is no yardstick: the server sends the list in pieces
+-- of 1024 or 2048 and a scan that ends on such a border was most likely cut off (a whole one hits it once in 1024).
+-- Returns the yardstick (n, t) and the saved scan's count however it ended (n, t), both nil when older than 7 days.
+local REF_DAYS = 7
+local function RefOk(n, t, now, any)
+  return n and t and n > 0 and now - t < REF_DAYS * 86400 and (any or n % 1024 ~= 0)
+end
+function P.ScanRef(key)
+  local st = type(ns.db.ah) == "table" and ns.db.ah[key]
+  if type(st) ~= "table" then return end
+  local now = time()
+  local n, t = tonumber(st.n), tonumber(st.t)
+  local b = type(st.best) == "table" and st.best
+  local bn, bt = b and tonumber(b.n), b and tonumber(b.t)
+  local rn, rt
+  if RefOk(n, t, now) then rn, rt = n, t end
+  if RefOk(bn, bt, now) and (not rn or bn > rn) then rn, rt = bn, bt end
+  if RefOk(n, t, now, true) then return rn, rt, n, t end
+  return rn, rt
+end
+
 function P.SaveScan(key, agg, count, pause)
   ns.db.ah = ns.db.ah or {}
+  -- the best full scan of the last days stays with the store while a smaller one is saved (P.ScanRef)
+  local bn, bt = P.ScanRef(key)
   local i = {}
   local done = 0
   for id, v in pairs(agg) do
@@ -357,7 +382,7 @@ function P.SaveScan(key, agg, count, pause)
     if pause and done % 256 == 0 then pause() end
     i[id] = RowText(v)
   end
-  ns.db.ah[key] = { t = time(), i = i, n = count }
+  ns.db.ah[key] = { t = time(), i = i, n = count, best = bn and bn > (count or 0) and { n = bn, t = bt } or nil }
   local keys = {}
   for k in pairs(ns.db.ah) do keys[#keys + 1] = k end
   table.sort(keys, function(a, b) return (ns.db.ah[a].t or 0) > (ns.db.ah[b].t or 0) end)

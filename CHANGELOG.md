@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.85
+- Vollscan: Der Maßstab für einen vollen Scan kann kein abgeschnittener Scan mehr sein. Eine Zahl genau auf einer Stückgrenze (Vielfaches von 1.024) zählt nicht als Maßstab, der beste volle Scan der letzten 7 Tage bleibt Maßstab, auch wenn danach ein kleinerer gespeichert wird, und ein abgeschnittener Scan ersetzt keinen größeren.
+
 ## 0.2.84
 - Vollscan: Schickt der Server nur einen kleinen Teil (unter einem Viertel des letzten vollen Scans der letzten 7 Tage), gilt der Scan als Teilscan. Die Preise und der Preisverlauf bleiben dann vom letzten vollen Scan, fehlende Angebote zählen nicht als verkauft, und die Statuszeile sagt es gelb dazu.
 
