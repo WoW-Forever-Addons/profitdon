@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.86
+- Daten aktualisiert (Datenrunde 19.12.): Lehrerpreise, Rezepte, Händlerwaren, Writs und Startpreise aus den neuesten Quellen (All The Things 19.12., ForeverDB 0.91.2, Client 71542) und den Aufnahmen der Spieler.
+
 ## 0.2.85
 - Vollscan: Der Maßstab für einen vollen Scan kann kein abgeschnittener Scan mehr sein. Eine Zahl genau auf einer Stückgrenze (Vielfaches von 1.024) zählt nicht als Maßstab, der beste volle Scan der letzten 7 Tage bleibt Maßstab, auch wenn danach ein kleinerer gespeichert wird, und ein abgeschnittener Scan ersetzt keinen größeren.
 
