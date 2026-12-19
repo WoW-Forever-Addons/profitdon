@@ -1,5 +1,9 @@
 # Profitdon
 
+## 0.2.87
+- Händler: "verkauft" steht erst im Chat, wenn die Gegenstände wirklich aus den Taschen sind. Antwortet der Server langsam, sagt Profitdon nach 3 s, dass es wartet; ein zweiter Klick verkauft in der Zeit nichts doppelt. Kommt nach 60 s keine Antwort, steht da ehrlich, wie viele angefragt und wie viele bestätigt sind.
+- Einkaufen: Antwortet der Händler gar nicht (kein Gold weg, nichts in den Taschen), kauft Profitdon nicht mehr nach, sondern sagt es nach 30 s. Die Kaufzeile nennt dazu, was davon erst in den Taschen ist.
+
 ## 0.2.86
 - Daten aktualisiert (Datenrunde 19.12.): Lehrerpreise, Rezepte, Händlerwaren, Writs und Startpreise aus den neuesten Quellen (All The Things 19.12., ForeverDB 0.91.2, Client 71542) und den Aufnahmen der Spieler.
 

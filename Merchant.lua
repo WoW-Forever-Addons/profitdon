@@ -334,13 +334,14 @@ local want = {} -- [id] = count still to sell (typed, or left from the last clic
 local WHY = { flip = "für den Händler gekauft", made = "für den Händler hergestellt", grey = "grau", product = "selbst herstellbar", rest = "Rest vom letzten Klick",
   list = "aus Verkaufen: Händler zahlt mehr" }
 
-local function Stacks(id)
+-- locked: count the locked stacks too (a stack sent to the vendor stays locked in the bags until the server answers)
+local function Stacks(id, locked)
   local out, total = {}, 0
   for bag = 0, ns.LASTBAG do
     local slots = ns.Num(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0
     for slot = 1, slots do
       local info = ns.Call(C_Container.GetContainerItemInfo, bag, slot)
-      if type(info) == "table" and ns.Num(info.itemID) == id and not info.isLocked then
+      if type(info) == "table" and ns.Num(info.itemID) == id and (locked or not info.isLocked) then
         local n = ns.Num(info.stackCount) or 1
         out[#out + 1] = { bag = bag, slot = slot, count = n }
         total = total + n
@@ -414,10 +415,55 @@ local function Offer()
 end
 ns.MerchantOffer = Offer -- (tests)
 
+-- (Daniel 19.12.2026, Bild beim Händler: "74× Roast Raptor verkauft", the Roast Raptor still in the bags, the vendor 0
+-- gold; the server answered 40 s late or not at all) a sale counts once the bags show it: UseContainerItem only asks the
+-- server. pend[id]: what was asked (asked, the bags before with the locked stacks, when, the rest text). The line in the
+-- chat comes when the bags have lost the count; after SELL_SAY s a line says it waits; after SELL_GIVEUP s it says how
+-- many of the asked came through, and a click may ask again. While a sale of the item waits a click asks nothing (no
+-- second sale of the same stacks; locked stacks are never used).
+local pend = {}
+local SELL_SAY, SELL_GIVEUP = 3, 60
+local SellCheck
+local function SellLine(p, gone)
+  return ("%d× %s verkauft%s"):format(gone, p.name, p.rest > 0 and (", noch " .. p.rest .. p.how .. ", nochmal klicken.") or ".")
+end
+function SellCheck()
+  local now = GetTime()
+  for id, p in pairs(pend) do
+    local _, have = Stacks(id, true)
+    local gone = math.max(0, p.before - have)
+    if gone >= p.asked then
+      pend[id] = nil
+      ns.Print(SellLine(p, p.asked))
+    elseif now - p.t >= SELL_GIVEUP then
+      pend[id] = nil
+      ns.Print(("|cffe0524a%d× %s angefragt, %d bestätigt:|r der Server hat nach %d s nicht geantwortet. Liegen sie noch in den Taschen, nochmal klicken."):format(
+        p.asked, p.name, gone, SELL_GIVEUP))
+      ns.Fact("sellLost", ("%s: %d angefragt, %d bestätigt nach %d s"):format(p.name, p.asked, gone, SELL_GIVEUP))
+      if want[id] then want[id] = want[id] + (p.asked - gone) end
+    else
+      if not p.said and now - p.t >= SELL_SAY then
+        p.said = true
+        ns.Print(("%d× %s an den Händler geschickt, %d bestätigt, warte auf den Server ..."):format(p.asked, p.name, gone))
+      end
+      p.next = p.next or 0
+      if now >= p.next then p.next = now + 1 ns.After(1, SellCheck) end
+    end
+  end
+end
+ns.MerchantPending = function() return pend end -- (tests)
+
 -- sells the picked count of one item: whole stacks first, a rest split off for the next click
 -- (Durchsicht 15.11.2026) limit: the count the row shows. Without it a row "bought for the vendor: 20" sold every stack of
 -- the ID in the bags (60), the own ones too.
 local function SellItem(id, limit)
+  local w = pend[id]
+  if w and GetTime() - w.t < SELL_GIVEUP then
+    ns.Print(("%d× %s warten noch auf den Server (seit %d s), erst danach nochmal klicken."):format(w.asked, w.name, GetTime() - w.t))
+    return 0, want[id] or 0
+  end
+  pend[id] = nil
+  local _, before = Stacks(id, true)
   local stacks, total = Stacks(id)
   local n = math.min(want[id] or tonumber(limit) or total, total)
   if n <= 0 then return 0, 0 end
@@ -447,8 +493,10 @@ local function SellItem(id, limit)
     end
   end
   want[id] = rest > 0 and rest or nil
-  local name = ns.ItemInfo(id) or ("Item " .. id)
-  ns.Print(("%d× %s verkauft%s"):format(sold, name, rest > 0 and (", noch " .. rest .. how .. ", nochmal klicken.") or "."))
+  if sold > 0 then
+    pend[id] = { asked = sold, before = before, t = GetTime(), rest = rest, how = how, name = ns.ItemInfo(id) or ("Item " .. id) }
+    SellCheck()
+  end
   return sold, rest
 end
 ns.MerchantSellItem = function(id, limit)
@@ -589,16 +637,24 @@ end
 
 function SellClick()
   local plan = Plan()
-  local done, sum = 0, 0
+  local done, asked = 0, {}
   for _, e in ipairs(plan) do
     if done >= MAX_PER_CLICK then break end
     local now = ns.Call(C_Container.GetContainerItemInfo, e.bag, e.slot)
     if type(now) ~= "table" or now.itemID ~= e.id or now.stackCount ~= e.count or now.isLocked then break end
-    ns.Prices.Tried(e.bag, e.slot, e.id, e.count)
-    ns.Call(C_Container.UseContainerItem, e.bag, e.slot)
-    done, sum = done + 1, sum + e.value -- booked by Ledger.lua like a sale by right click
+    local w = pend[e.id]
+    if not (w and GetTime() - w.t < SELL_GIVEUP) then
+      if not asked[e.id] then local _, before = Stacks(e.id, true) asked[e.id] = { asked = 0, before = before } end
+      ns.Prices.Tried(e.bag, e.slot, e.id, e.count)
+      ns.Call(C_Container.UseContainerItem, e.bag, e.slot)
+      done, asked[e.id].asked = done + 1, asked[e.id].asked + e.count -- booked by Ledger.lua like a sale by right click
+    end
   end
-  if done > 0 then ns.Print(("%d Gegenstände verkauft, %s."):format(done, ns.Money(sum, true))) end
+  -- (19.12.2026) the line per item once the bags show the sale (SellCheck)
+  for id, a in pairs(asked) do
+    pend[id] = { asked = a.asked, before = a.before, t = GetTime(), rest = 0, how = "", name = ns.ItemInfo(id) or ("Item " .. id) }
+  end
+  if done > 0 then SellCheck() end
   ns.After(0.8, Label)
 end
 
@@ -610,14 +666,22 @@ end
 -- enough, the rest follows on its own in rounds 1.5 s apart (the bags show what came first). At the end one line says
 -- what was bought. The run stops when the vendor window closes, when nothing is left, or when a round brought nothing.
 local matsAt
-local ROUND_SEC, MAX_ROUNDS = 1.5, 20
+local ROUND_SEC, MAX_ROUNDS, LAG_WAIT = 1.5, 20, 30 -- LAG_WAIT: see Verify (19.12.2026)
 local function Bought()
   if not run then return end
   local parts = {}
+  -- (19.12.2026) what of it the bags show yet, when that is less (the server answers late)
+  local bags = ns.Bags()
   for _, id in ipairs(run.order) do
-    parts[#parts + 1] = ("%d× %s"):format(run.got[id], ns.ItemInfo(id) or ("Item " .. id))
+    local conf = math.max(0, (bags[id] or 0) - (run.have0 and run.have0[id] or 0))
+    if run.got[id] > 0 then
+      parts[#parts + 1] = ("%d× %s%s"):format(run.got[id], ns.ItemInfo(id) or ("Item " .. id), conf < run.got[id] and (" (in den Taschen erst %d)"):format(conf) or "")
+    end
   end
   if #parts > 0 then ns.Print(("Beim Händler gekauft: %s (%s)."):format(table.concat(parts, ", "), ns.Money(run.cost))) end
+  if run.lost then
+    ns.Print(("|cffe0524aDer Händler hat nicht geantwortet:|r %d angefragt, nach %d s weder Gold weg noch Ware da. Nicht nachgekauft; kommt es später doch, zählt die Liste es aus den Taschen ab."):format(run.lost, LAG_WAIT))
+  end
   if run.full then ns.Print("|cffe0524aTaschen voll:|r nicht alles gekauft. Erst herstellen, dann den Rest kaufen.") end
   -- (Daniel 24.11.2026: "bei der anzahl mit runter zählen") a typed count keeps what of it is left; the rows stay at
   -- the rest until the bags show the purchase (lastRun)
@@ -720,11 +784,40 @@ local function TakeBack()
   end
   return any
 end
+-- (Daniel 19.12.2026, the server answered 40 s late in the cities: of 560 Hot Spices 58 came) a run the server has not
+-- answered at all (no gold gone, nothing new in the bags) is not bought again: a late answer would buy it twice. It
+-- waits LAG_WAIT s, then takes its calls back (the ledger, the line) and says so; what still comes later the list counts
+-- from the bags on its own.
+
+local function Arrived()
+  local bags = ns.Bags()
+  for _, id in ipairs(run.order) do if (bags[id] or 0) > (run.have0[id] or 0) then return true end end
+end
+local function Lost()
+  local asked = 0
+  for _, id in ipairs(run.order) do
+    for _, c in ipairs(run.calls and run.calls[id] or {}) do
+      asked = asked + c[1]
+      if ns.Ledger then ns.Ledger.Unexpect("craft", -c[2]) end
+      if ns.RecipeLog and ns.RecipeLog.Unbought then ns.RecipeLog.Unbought(id, c[1], c[2]) end
+    end
+    if run.calls then run.calls[id] = {} end
+    run.got[id] = 0
+  end
+  run.cost, run.lost = 0, asked
+  ns.Fact("matsLost", ("%d angefragt, nach %d s weder Gold noch Ware"):format(asked, LAG_WAIT))
+end
 local function Verify()
   if not run then return end
   if not (panel and panel:IsShown()) then Bought() return end
-  local short = run.cost - (run.gold0 - Money())
+  local paid = run.gold0 - Money()
+  local short = run.cost - paid
   if short <= 0 then Bought() return end
+  if paid <= 0 and not Arrived() then
+    run.lagT = run.lagT or GetTime()
+    if GetTime() - run.lagT < LAG_WAIT then ns.After(ROUND_SEC, Verify) return end
+    Lost() Bought() return
+  end
   run.looks = (run.looks or 0) + 1
   if run.short ~= short and run.looks < 4 then run.short = short ns.After(ROUND_SEC, Verify) return end
   run.short, run.looks = nil, nil
@@ -825,5 +918,6 @@ ns.On("MERCHANT_SHOW", function()
   ns.Try(Label)
 end)
 ns.On("MERCHANT_UPDATE", function() ns.Try(Learn) end)
+ns.On("BAG_UPDATE_DELAYED", function() if next(pend) then SellCheck() end end) -- (19.12.2026) a sale shows in the bags
 ns.On("BAG_UPDATE_DELAYED", function() if panel and panel:IsShown() then ns.WhenIdle("Verkaufsfenster", Label, 0.1) end end)
 ns.On("MERCHANT_CLOSED", function() if panel then panel:Hide() end sel, selBuy = nil, nil buyWant = {} visitGot, lastRun = {}, nil end)
