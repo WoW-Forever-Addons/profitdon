@@ -330,7 +330,8 @@ local function PlanCommodity()
       ah = "Nur %d von %d im Auktionshaus." })[short]:format(qty, B.want) or nil
     return
   end
-  local qtyCap = B.kind == "mats" and Need(B.entry) or nil
+  -- (Daniel 25.12.2026, gewählt "1 Stück") a writ or crate: one a click, more by typing (it bought every offer under the limit)
+  local qtyCap = B.kind == "mats" and Need(B.entry) or (B.kind == "crate" or B.kind == "writ") and 1 or nil
   -- (Daniel 06.11.2026) every row of the shopping list searches; what the bags hold already is not bought again
   if B.kind == "mats" and (qtyCap or 0) <= 0 then B.plan, B.msg = nil, ns.MatsThereText(B.entry) return end
   local qty, total = D.CommodityTake(res, maxUnit, spend, qtyCap)

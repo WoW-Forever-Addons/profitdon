@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.90
+- Writs und Kisten: Ein Klick kauft jetzt höchstens ein Stück statt aller Angebote unter der Grenze. Mehr kaufst du mit einer eingetippten Menge.
+
 ## 0.2.89
 - Einkaufsliste: Gegenstände, die dein Charakter herstellen kann, stehen auch so da, auch bei Rezepten mit Abklingzeit (Arkanitbarren). Ist die Abklingzeit bereit und das Herstellen nicht teurer, plant die Liste die Mats ein. Sonst steht der Weg darunter, und du wählst mit Rechtsklick oder über die Leiste "Selbst herstellen" oder "Fertig kaufen".
 - Einkaufsliste: Das fertige Produkt lässt sich direkt kaufen, auch aus der Kopfzeile eines Rezepts ("Fertig kaufen").
