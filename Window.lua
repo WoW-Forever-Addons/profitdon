@@ -528,6 +528,13 @@ local function KnownLead(v)
   end
   return RED .. "fehlt|r  "
 end
+-- (Daniel 25.12.2026, Bild Berufe > An Händler: Arkanitbarren "scheint immer noch bugged", -15g 61s) the lists for the vendor
+-- count only the vendor's price (50s for the bar): a loss there that is a gain at the AH says so in the line
+local function AhLead(v)
+  local p = v.ahExpProfit or v.ahProfit
+  if not p or p <= 0 or (v.profit or 0) > 0 or not ns.Deals.Worth(p, v.cost) then return "" end
+  return GRN .. "im AH " .. MS(p) .. "|r  "
+end
 
 -- the rows of the list on screen
 -- (28.11.2026, Daniel: Skywall Souffle "zuerst nach dem scan ganz oben und dann auf einmal ... weiter unten", "mach das
@@ -565,7 +572,7 @@ local function Rows()
       -- (Durchsicht 11.11.2026) Berufe counts the profession as complete: a step on the way this character cannot make is named
       -- (11.11.2026, Bild 134859: "Zwischenrezept fehlt dir: L..." cut off) short, the note on top explains the yellow
       if #lacking > 0 then who = YEL .. "dir fehlt: " .. table.concat(lacking, ", ") .. "|r" end
-      local sub = lead .. CooldownLead(v) .. ptext .. (who ~= "" and ("  " .. who) or "")
+      local sub = lead .. (mode == "vendor" and AhLead(v) or "") .. CooldownLead(v) .. ptext .. (who ~= "" and ("  " .. who) or "")
       -- (Daniel 09.11.2026) what the recipe costs, only shown, not taken off the profit
       local rc, rcText = RecipeCost(v)
       -- (Daniel 14.11.2026, demand) for the AH the profit is the expected one where the demand is known
@@ -627,7 +634,7 @@ local function Rows()
         local run, gph = RunGain(v.run), RunGain(v.runH)
         cells = { count = v.maxCraft, time = Cr.Dur(v.time), cost = M(v.cost), vendor = M(v.vendor), profit = MS(v.profit), roi = Pct(v.roi),
           ah = MS(v.ahProfit), run = MS(run), gph = MS(gph) }
-        return Row(v.id, CooldownLead(v) .. PartsText(v), cells, v, function() return CraftTip(v) end,
+        return Row(v.id, AhLead(v) .. CooldownLead(v) .. PartsText(v), cells, v, function() return CraftTip(v) end,
           { sv = { count = v.maxCraft, time = v.time or 1e9, cost = v.cost, vendor = v.vendor, profit = v.profit, roi = v.roi, ah = v.ahProfit, run = run or -1e12, gph = gph or -1e12 } })
       end
      end)

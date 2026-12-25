@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.94
+- "Für Händler" und Berufe "An Händler" rechnen nur mit dem Händlerpreis. Bringt ein Rezept dort Verlust, im Auktionshaus aber Gewinn (Arkanitbarren), steht das jetzt grün in der Zeile, zum Beispiel "im AH +6g 53s".
+
 ## 0.2.93
 - Neuberechnung: Läuft das Spiel langsam (im Auktionshaus oft nur 10 bis 17 Bilder/s), bekommt die Rechnung einen festen Anteil der Zeit statt weniger Millisekunden je Bild. Außerdem wartet sie nur noch 0,3 s statt 1 s, bevor sie anfängt. Die Listen sind dadurch auch dort nach rund einer Sekunde fertig.
 - Vollscan: Was der Server schon geschickt hat, wird gelesen, während der Rest noch ankommt. Ist die Liste vollständig, prüft Profitdon Stichproben und liest bei einer Abweichung alles neu. Auch das Auswerten ist schneller, und die Listen "Für Händler" und "AH" werden danach gleich mitgerechnet.
