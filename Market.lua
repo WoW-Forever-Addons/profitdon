@@ -51,7 +51,18 @@ function M.Store(key)
   return s
 end
 
-local function Key(count, buyout) return count .. ":" .. ns.Prices.Int(buyout) end
+-- count and buyout as one number (25.12.2026: a string for each of 350000 auctions before), as text only where they do not
+-- fit; Text: how the snapshot saves it
+local floor = math.floor
+local function Key(count, buyout)
+  if count < 1048576 and buyout < 8589934592 then return floor(buyout) * 1048576 + count end
+  return count .. ":" .. ns.Prices.Int(buyout)
+end
+local function Text(k)
+  if type(k) ~= "number" then return k end
+  local count = k % 1048576
+  return count .. ":" .. ns.Prices.Int((k - count) / 1048576)
+end
 
 -- raw: the scan's rows (Scan.lua: id, cnt, bo, tl, n, key, t); pause: yields inside the scan job
 function M.Update(raw, pause)
@@ -90,10 +101,10 @@ function M.Update(raw, pause)
       local c = cur[id] or {}
       local sold, offered, gold = 0, 0, 0
       for count, buyout, k in tostring(str):gmatch("(%d+):(%d+)%*(%d+)") do
-        count, k = tonumber(count), tonumber(k)
-        local gone = math.max(0, k - (c[count .. ":" .. buyout] or 0))
+        count, buyout, k = tonumber(count), tonumber(buyout), tonumber(k)
+        local gone = math.max(0, k - (c[Key(count, buyout)] or 0))
         sold = sold + gone * count
-        gold = gold + gone * tonumber(buyout)
+        gold = gold + gone * buyout
         offered = offered + k * count
       end
       local d = type(s.d[id]) == "table" and s.d[id] or { 0, 0, 0, 0, 0 }
@@ -109,7 +120,7 @@ function M.Update(raw, pause)
   for id, c in pairs(snap) do
     local parts = {}
     for k, v in pairs(c) do
-      parts[#parts + 1] = k .. "*" .. v
+      parts[#parts + 1] = Text(k) .. "*" .. v
       if #parts >= M.MAX_KEYS then break end
     end
     out[id] = table.concat(parts, ";")

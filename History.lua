@@ -144,8 +144,18 @@ local function Roll(h, day, pause)
   for id in pairs(ids) do
     done = done + 1
     if pause and done % 16 == 0 then pause() end
-    local m = Median(Nums(h.t[id]))
-    local old = Nums(h.d[id])
+    local text, old = h.t[id], h.d[id]
+    local one = type(text) == "string" and tonumber(text) -- a single reading is its own median
+    local m = one or Median(Nums(text))
+    -- (25.12.2026, diag laptop: 57 to 74 ms in one frame after the login) the days before stay the text they are, the new
+    -- day goes in front; only a text that got too long, or one not written by this file, is taken apart
+    if m and type(old) == "string" and gap < H.KEEP and old:find("^[%d,]*%d$") then
+      local s = ("%s%s,%s"):format((","):rep(gap - 1), Int(m), old)
+      local _, commas = s:gsub(",", ",")
+      if commas <= H.KEEP - 2 then d[id] = s end
+    end
+    if not d[id] then
+    old = Nums(old)
     -- the readings of h.day lie `gap` days back from the new day: the days between stay empty
     local list = {}
     for _ = 2, gap do list[#list + 1] = "" end
@@ -157,6 +167,7 @@ local function Roll(h, day, pause)
     if any then
       while list[#list] == "" do list[#list] = nil end
       d[id] = table.concat(list, ",")
+    end
     end
   end
   h.d, h.t, h.day = d, {}, day
@@ -232,8 +243,15 @@ function H.AddScan(key, agg, pause)
   for id, v in pairs(agg or {}) do
     done = done + 1
     if pause and done % 16 == 0 then pause() end
-    if type(v) == "table" then H.Add(key, id, v[6] or v[1]) end
+    if type(v) == "table" then
+      -- (25.12.2026) the first readings of a day are put behind as text, as H.Add writes them
+      local s, p = h.t[id], tonumber(v[6] or v[1])
+      local _, commas = (s or ""):gsub(",", ",")
+      if p and p > 0 and commas < H.TODAY_MAX - 1 and (s == nil or s:find("^[%d,]+$")) then h.t[id] = s and s .. "," .. Int(p) or Int(p)
+      else H.Add(key, id, p) end
+    end
   end
+  Bump()
 end
 
 -- (Daniel 20.11.2026: "etliche Tage mit Auktionshaus-Scans ... die könnte man doch jetzt erstmal nehmen") the days of

@@ -95,16 +95,22 @@ local function CoinText(copper)
   if type(s) == "string" and s ~= "" then return s end
   return ns.Money(copper, true)
 end
+-- (25.12.2026) the game builds the tooltip under the mouse about five times a second: its lines (without Shift) are kept
+-- for a second while no price, bag or history changed. kept.n: how many; two fields each (text, white or not)
+local kept = { n = 0 }
+local function Put(tip, text, white)
+  if kept.open then kept.n = kept.n + 1 kept[kept.n * 2 - 1], kept[kept.n * 2] = text, white or false end
+  if white then tip:AddLine(text, 1, 1, 1) else tip:AddLine(text) end
+end
 local function MoneyLine(tip, label, copper)
-  tip:AddLine(label .. " " .. CoinText(copper), 1, 1, 1)
+  Put(tip, label .. " " .. CoinText(copper), true)
 end
 
-local function Lines(tip, id)
-  if not ns.Opt("tooltip") or (tip ~= GameTooltip and tip ~= ItemRefTooltip) or not id then return end
+local function Build(tip, id, shift)
   local T = ns.TipWords()
   -- (Hotfix 08.12.2026, Blizzard: hard to see whether a writ was already completed) a writ item says it
   local wl = ns.Writs and ns.Writs.TipLine and ns.Writs.TipLine(id, T)
-  if wl then tip:AddLine(wl) end
+  if wl then Put(tip, wl) end
   local P, D = ns.Prices, ns.Deals
   local sell = P.Sell(id)
   local ah, src = ns.AHPrice(id)
@@ -126,7 +132,7 @@ local function Lines(tip, id)
   if not ah and not med then
     local GI = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     local bind = select(14, ns.Call(GI, id))
-    if bind ~= 1 and bind ~= 4 then tip:AddLine("|cff8a8f96" .. T.none .. "|r") end
+    if bind ~= 1 and bind ~= 4 then Put(tip, "|cff8a8f96" .. T.none .. "|r") end
     if not de then return end
   end
   local cut = P.Cut()
@@ -134,7 +140,6 @@ local function Lines(tip, id)
   -- item in the bags ("AH (284):"), an item outside the bags the stack under the mouse; "Sell Price" stays the game's stack
   -- (Daniel 07.11.2026: "standardweise den einzelpreis ... mit shift soll es dann wechseln, dass ich sehe wieviele alle
   -- gegenstände davon, die ich habe wert sind") without Shift every line is for one unit, Shift switches to the whole count
-  local shift = IsShiftKeyDown and IsShiftKeyDown()
   local count = 1
   if shift then
     count = (ns.BagCountKept or ns.BagCount)(id)
@@ -143,17 +148,17 @@ local function Lines(tip, id)
   local label = count > 1 and (" (" .. count .. ")") or ""
   if ah then MoneyLine(tip, "AH" .. label .. ":", ah * count) end
   if med then
-    tip:AddLine("|cff8a8f96Median " .. mdays .. " " .. (mdays == 1 and T.day or T.days) .. label .. ": " .. ns.Money(med * count, true)
+    Put(tip, "|cff8a8f96Median " .. mdays .. " " .. (mdays == 1 and T.day or T.days) .. label .. ": " .. ns.Money(med * count, true)
       .. (tr ~= "" and (" (" .. tr .. ")") or "") .. (ah and "" or ", " .. T.notLast) .. "|r")
   end
   local net = ah and D.AfterCut(ah, cut)
   -- (Daniel 06.11.2026: "besser im AH weglassen, sondern in grün nur AH und dann in Klammern das, was da steht")
   if de and de > math.max(sell or 0, net or 0) then
-    tip:AddLine(("|cff4fd16b" .. T.de .. "|r"):format(ns.Money(de * count)))
+    Put(tip, ("|cff4fd16b" .. T.de .. "|r"):format(ns.Money(de * count)))
   elseif net and sell and sell > 0 and net > sell then
-    tip:AddLine("|cff4fd16b" .. T.cut:format(ns.Money((net - sell) * count)) .. "|r")
+    Put(tip, "|cff4fd16b" .. T.cut:format(ns.Money((net - sell) * count)) .. "|r")
   elseif net and sell and sell > net then
-    tip:AddLine("|cff4fd16b" .. T.vend:format(ns.Money((sell - net) * count)) .. "|r")
+    Put(tip, "|cff4fd16b" .. T.vend:format(ns.Money((sell - net) * count)) .. "|r")
   end
   if not shift then return end
   local G = "|cff8a8f96"
@@ -166,6 +171,24 @@ local function Lines(tip, id)
   end
   local vp, vs, limited, vname = P.VendorBuy(id)
   if vp then tip:AddDoubleLine(G .. T.buy .. (limited and T.limited or "") .. "|r", ns.Money(vp, true) .. ((vs or 1) > 1 and (" / " .. vs) or "") .. " " .. G .. (vname or "") .. "|r") end
+end
+local function Lines(tip, id)
+  if not ns.Opt("tooltip") or (tip ~= GameTooltip and tip ~= ItemRefTooltip) or not id then return end
+  local shift = IsShiftKeyDown and IsShiftKeyDown()
+  local now, k, H = ns.Call(GetTime) or 0, kept, ns.History
+  if shift or ns.bagCacheOff then k.id = nil return Build(tip, id, shift) end
+  if k.id == id and now - k.at < 1 and k.data == ns.dataVer and k.seq == ns.itemSeq and k.live == ns.liveVer and k.ver == ns.Prices.ver
+    and k.hist == (H and H.ver) then
+    for i = 1, k.n do if k[i * 2] then tip:AddLine(k[i * 2 - 1], 1, 1, 1) else tip:AddLine(k[i * 2 - 1]) end end
+    return
+  end
+  k.id, k.n, k.open = nil, 0, true
+  local miss = ns.infoMiss
+  local ok, err = pcall(Build, tip, id, false)
+  k.open = nil
+  if not ok then error(err, 0) end
+  -- an item the game has not loaded yet is asked for again at the next build
+  if ns.infoMiss == miss then k.id, k.at, k.data, k.seq, k.live, k.ver, k.hist = id, now, ns.dataVer, ns.itemSeq, ns.liveVer, ns.Prices.ver, H and H.ver end
 end
 
 local function ItemOf(tip, data)

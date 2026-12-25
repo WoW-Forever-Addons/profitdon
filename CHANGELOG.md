@@ -1,5 +1,11 @@
 # Profitdon
 
+## 0.2.93
+- Neuberechnung: Läuft das Spiel langsam (im Auktionshaus oft nur 10 bis 17 Bilder/s), bekommt die Rechnung einen festen Anteil der Zeit statt weniger Millisekunden je Bild. Außerdem wartet sie nur noch 0,3 s statt 1 s, bevor sie anfängt. Die Listen sind dadurch auch dort nach rund einer Sekunde fertig.
+- Vollscan: Was der Server schon geschickt hat, wird gelesen, während der Rest noch ankommt. Ist die Liste vollständig, prüft Profitdon Stichproben und liest bei einer Abweichung alles neu. Auch das Auswerten ist schneller, und die Listen "Für Händler" und "AH" werden danach gleich mitgerechnet.
+- Tooltips: Zeigst du länger auf einen Gegenstand, werden die Zeilen nicht mehr mehrmals pro Sekunde neu berechnet.
+- Preisverlauf: Der Tageswechsel nach dem Login braucht weniger Rechenzeit.
+
 ## 0.2.92
 - Listen unter Herstellen rechnen deutlich schneller, mit denselben Ergebnissen: Preise und Herstellwege werden einmal für alle Rezepte ermittelt statt für jedes neu.
 - Die Listen "Für Händler" und "AH" werden nach dem Login im Hintergrund vorbereitet und stehen beim Öffnen des Fensters bereit. Gold je Stunde ist damit schon vor dem ersten Öffnen aktuell.

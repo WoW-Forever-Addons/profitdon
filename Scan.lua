@@ -24,14 +24,16 @@ local function Quiet(n, evt) if not evt or n % PIECE == 0 then return POLL_SETTL
 -- (Daniel 14.11.2026, 223000 auctions: "während des Ladens ist der rechner guuut am arbeiten und das spiel ruckelt"; diag:
 -- reading 2007 ms in 247 frames = 8 ms on top of every frame, longest frame 89 ms) the slice is the option scanBudget
 -- (4 ms, was 8) and halves while the game is slow anyway (the last frame over 33 ms): the scan takes a few seconds longer
-local READ_MAX = 2000
+local READ_MAX = 4000
 local lastDt = 0
 -- (Daniel 14.11.2026, diag: reading 145 s at 10 frames a second, our work 2 ms of each 100 ms frame) halving on a slow
 -- frame only made the slow time five times longer: the frames were slow for another reason. On a slow frame the slice
 -- is an eighth of the frame (at least half the option, at most 20 ms): not felt next to 100 ms, and the reading ends soon
 local function Budget()
   local b = ns.Opt and ns.Opt("scanBudget") or 4
-  if lastDt > 0.033 then b = math.max(b / 2, math.min(20, lastDt * 1000 / 8)) end
+  -- (Daniel 25.12.2026: "iteriere jetzt noch den vollscan"; diag: 10 to 17 frames a second, reading 28 to 37 s, working
+  -- out 12 to 24 s) a quarter of a slow frame, at most 30 ms, was an eighth
+  if lastDt > 0.033 then b = math.max(b / 2, math.min(30, lastDt * 1000 / 4)) end
   return math.max(1, b)
 end
 ns.ScanBudget = Budget
@@ -220,21 +222,26 @@ end
 -- (Daniel 08.11.2026 /profit diag: longest frame 47 ms) a sort with a Lua compare function cannot be paused and is slow
 -- for an item with thousands of auctions: the list holds plain numbers (unit price in quarter copper, row number in the
 -- low bits) that table.sort compares itself; afterwards only the row numbers stay. raw.rows keeps the lists for Compute.
+-- (25.12.2026) the ladder in one walk over the offers (it was one from the start for each of its seven steps)
+local STEPS = { 20, 50, 100, 200, 500, 1000, 2000 }
+local FIELD = { 7, 9, 8, 10, 11, 12, 13 } -- where each step stands in the row
 function ns.Aggregate()
   if not raw then return end
   if raw.agg then return raw.agg end
+  local floor, ceil, min = math.floor, math.ceil, math.min
   local ids, cnt, bo = raw.id, raw.cnt, raw.bo
   local shift = 2
   while shift <= raw.n do shift = shift * 2 end
-  local top = math.floor(2 ^ 52 / shift) -- highest quarter copper that still fits next to the row number
-  local rows = {}
+  local top = floor(2 ^ 52 / shift) -- highest quarter copper that still fits next to the row number
+  local rows, len = {}, {}
   for i = 1, raw.n do
     local c, b = cnt[i], bo[i]
     if b > 0 and c > 0 then
       local id = ids[i]
-      local r = rows[id]
-      if not r then r = {} rows[id] = r end
-      r[#r + 1] = math.min(top, math.floor(b * 4 / c)) * shift + i
+      local r, n = rows[id], len[id]
+      if not r then r, n = {}, 0 rows[id] = r end
+      n = n + 1
+      r[n], len[id] = min(top, floor(b * 4 / c)) * shift + i, n
     end
     if i % 1024 == 0 then Pause() end
   end
@@ -255,7 +262,7 @@ function ns.Aggregate()
       if run >= half then wmed = U(k) break end
     end
     wmed = wmed or U(m)
-    local plain = U(math.floor((m + 1) / 2))
+    local plain = U(floor((m + 1) / 2))
     -- the cheapest real offer: cheap single offers far under the next passed over (as Deals.LowOffer)
     local skipped, k = 0, 1
     while k < m and k <= 3 do
@@ -263,21 +270,28 @@ function ns.Aggregate()
       if U(k) * 2 < U(k + 1) and (skipped + c) * 10 <= q then skipped, k = skipped + c, k + 1 else break end
     end
     local low = U(k)
+    local v = { floor(U(1) + 0.5), floor(wmed + 0.5), q, m, floor(plain + 0.5), floor(low + 0.5) }
     -- (Daniel 06.11.2026, Rough Stone 8c in the AH, the list said 25c: the median of all 9471) what the first 20 and the first
     -- 100 units cost on average, cheapest first
-    local function Depth(n)
-      local got, cost = 0, 0
-      for x = 1, m do
-        local take = math.min(cnt[r[x]], n - got)
-        got, cost = got + take, cost + take * U(x)
-        if got >= n then break end
-      end
-      return got > 0 and math.ceil(cost / got) or nil
-    end
-    agg[id] = { math.floor(U(1) + 0.5), math.floor(wmed + 0.5), q, m, math.floor(plain + 0.5), math.floor(low + 0.5), Depth(20), Depth(100) }
     -- (Daniel 09.11.2026: "wie lange wir mit positivem cashflow rauskommen") the price ladder: what the first 50, 200, 500,
     -- 1000, 2000 units cost on average (only for items with more than 100 on offer)
-    if q > 100 then agg[id][9], agg[id][10], agg[id][11], agg[id][12], agg[id][13] = Depth(50), Depth(200), Depth(500), Depth(1000), Depth(2000) end
+    local last = q > 100 and 7 or 3
+    local got, cost, t = 0, 0, 1
+    for x = 1, m do
+      local i = r[x]
+      local c = cnt[i]
+      local u = bo[i] / c
+      while t <= last and got + c >= STEPS[t] do
+        local n = STEPS[t]
+        v[FIELD[t]] = ceil((cost + (n - got) * u) / n)
+        t = t + 1
+      end
+      if t > last then break end
+      got, cost = got + c, cost + c * u
+    end
+    for n = t, last do v[FIELD[n]] = got > 0 and ceil(cost / got) or nil end
+    if q <= 100 then v[9] = nil end
+    agg[id] = v
     done = done + m
     if done >= 256 then done = 0 Pause() end
   end
@@ -349,18 +363,33 @@ local function Item(id, ctx)
   -- out again when it arrives (raw.pend, Late)
   local sell, src = ns.Prices.Sell(id)
   local guess = src == "data"
-  local g, how, v -- the disenchant group only for items offered one by one
   local pending = 0
-  for k = 1, #r do
+  local n = #r
+  -- (25.12.2026) r is sorted by unit price (in quarter copper): once an offer costs more than it brings, none after it pays
+  local stop = (ns.Opt("minProfit") or 0) > 0
+  if not sell then pending = n
+  else
+    for k = 1, n do
+      local i = r[k]
+      local c, b = cnt[i], bo[i]
+      if stop and b >= (sell + 1) * c then break end
+      local d = D.VendorFlip(c, b, sell)
+      if d and guess then pending = pending + 1
+      elseif d then AddTo(raw.vmap, id, d, c).unit = sell end
+      if k % 2048 == 0 then Pause() end
+    end
+  end
+  local g, how, v -- the disenchant group only for items offered one by one
+  for k = 1, n do
     local i = r[k]
-    local c, b = cnt[i], bo[i]
-    if not sell then pending = pending + 1 end
-    local d = sell and D.VendorFlip(c, b, sell)
-    if d and guess then pending = pending + 1
-    elseif d then AddTo(raw.vmap, id, d, c).unit = sell end
-    if c == 1 then
-      if how == nil then g, how = DE.Group(id) how = how or false v = g and ctx.Value(g) end
+    if cnt[i] == 1 then
+      local b = bo[i]
+      if how == nil then
+        g, how = DE.Group(id) how = how or false v = g and ctx.Value(g)
+        if how ~= "wait" and not v then break end
+      end
       if how == "wait" then pending = pending + 1 end
+      if v and stop and how ~= "wait" and b >= v + 1 then break end
       local f = v and D.DEFlip(b, v)
       if f then
         local e = AddTo(raw.dmap, id, f, 1)
@@ -562,11 +591,15 @@ local function Finished()
   end
   -- (18.12.2026) whether the game's update event came and how often the count grew while reading
   ns.Fact("scan", ("%d Auktionen, %.1f s, %s%s%s"):format(raw.n, GetTime() - (S.startT or GetTime()), S.passive and "mitgelesen" or "eigener Scan",
-    (S.evt and "" or ", ohne Ereignis") .. (raw.partial and (", Teilscan (voll %d)"):format(raw.partial) or ""), S.grew and (", beim Lesen %d mal gewachsen"):format(S.grew) or ""))
+    (S.evt and "" or ", ohne Ereignis") .. (raw.partial and (", Teilscan (voll %d)"):format(raw.partial) or ""), S.grew and (", beim Lesen %d mal gewachsen"):format(S.grew) or "")
+    .. ((S.kept or 0) > 0 and (", %d vorab gelesen"):format(S.kept) or S.lost and (", %d vorab gelesen und verworfen"):format(S.lost) or ""))
   ns.Fact("scanTimes", ns.ScanTimes())
   if rerun then local r = rerun rerun = nil ns.ComputeLater(type(r) == "function" and r or notify)
   elseif raw.lateSeen then for id in pairs(raw.pend) do Late(id) end end -- item info came while the lists were worked out
   notify()
+  -- (25.12.2026) the two lists of the own recipes too, whatever tab is open: they are there when it is changed
+  local Cr = ns.Crafts
+  if Cr and Cr.RowsSoon and not ns.bagCacheOff and not (raw and raw.partial) then Cr.RowsSoon("vendor") Cr.RowsSoon("ah") end
 end
 
 -- (Daniel 18.12.2026, 3072 auctions after 35 s without the event, the scan before 358000: chosen "Teilscan erkennen")
@@ -586,7 +619,7 @@ function ns.ScanPartial(key, n, cut)
 end
 
 local function Finish()
-  raw.asked = nil
+  raw.asked, raw.probe = nil, nil
   raw.t = time()
   raw.partial, raw.partialT = ns.ScanPartial(raw.key, raw.n, not S.evt and raw.n > 0 and raw.n % 1024 == 0)
   StepTo("agg") ns.Aggregate()
@@ -597,39 +630,79 @@ local function Finish()
   StepTo("compute") ns.Compute()
 end
 
-local function readChunk()
+-- the offers from index i up to (not with) stop into raw; an offer whose answer makes an error is passed over
+-- (25.12.2026) one pcall for the batch, not one or two for each auction. wait: stops at the first offer the game cannot
+-- name yet (reading ahead). Returns the index it came to.
+local at
+local function Batch(stop, wait)
   local C = ns.AH
-  local start = Now()
-  local first = S.done
-  repeat
-    local stop = math.min(S.total, S.done + 25) -- (Daniel's /profit diag: about 28 µs per auction, 11 ms per frame with 250)
-    for i = S.done, stop - 1 do
-      local ok, _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = pcall(C.GetReplicateItemInfo, i)
-      itemID, count = ok and ns.Num(itemID), ok and ns.Num(count)
-      if owner ~= nil and issecret(owner) then owner = nil end
-      if itemID and count and count > 0 and not (owner and raw.own[owner]) then
-        local n = raw.n + 1
-        raw.n = n
-        raw.id[n], raw.cnt[n], raw.bo[n] = itemID, count, ns.Num(buyout) or 0
-        if raw.tl then -- (13.11.2026) the time left band for the market estimate (Market.lua)
-          local okT, tl = pcall(C.GetReplicateItemTimeLeft, i)
-          raw.tl[n] = okT and tl or -1
-        end
-        if not raw.asked[itemID] and not (ns.G and ns.G.sell[itemID]) then
-          raw.asked[itemID] = true
-          -- (14.11.2026) only what the client does not hold yet: every answer goes as an event to all addons (TSM,
-          -- Auctionator, bag addons), thousands of them in the seconds of the reading
-          if C_Item and C_Item.RequestLoadItemDataByID
-            and not (C_Item.IsItemDataCachedByID and ns.Call(C_Item.IsItemDataCachedByID, itemID) == true) then
-            raw.requested = (raw.requested or 0) + 1
-            ns.Call(C_Item.RequestLoadItemDataByID, itemID)
-          end
+  local info, left = C.GetReplicateItemInfo, C.GetReplicateItemTimeLeft
+  local ids, cnt, bo, tl, own, asked = raw.id, raw.cnt, raw.bo, raw.tl, raw.own, raw.asked
+  local known, Num = ns.G and ns.G.sell, ns.Num
+  while at < stop do
+    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = info(at)
+    itemID, count = Num(itemID), Num(count)
+    if wait and not (itemID and count) then return end
+    if owner ~= nil and issecret(owner) then owner = nil end
+    if wait and at % 512 == 0 then raw.probe[#raw.probe + 1] = { at, itemID, count, Num(buyout) or 0, owner or false } end
+    if itemID and count and count > 0 and not (owner and own[owner]) then
+      local n = raw.n + 1
+      local b = Num(buyout) or 0
+      ids[n], cnt[n], bo[n] = itemID, count, b
+      if tl then tl[n] = -1 end
+      raw.n = n
+      -- (13.11.2026) the time left band for the market estimate (Market.lua, only offers with a buyout)
+      if tl and b > 0 then tl[n] = left(at) or -1 end
+      if not asked[itemID] and not (known and known[itemID]) then
+        asked[itemID] = true
+        -- (14.11.2026) only what the client does not hold yet: every answer goes as an event to all addons (TSM,
+        -- Auctionator, bag addons), thousands of them in the seconds of the reading
+        if C_Item and C_Item.RequestLoadItemDataByID
+          and not (C_Item.IsItemDataCachedByID and ns.Call(C_Item.IsItemDataCachedByID, itemID) == true) then
+          raw.requested = (raw.requested or 0) + 1
+          ns.Call(C_Item.RequestLoadItemDataByID, itemID)
         end
       end
     end
-    S.done = stop
-  until S.done >= S.total or S.done - first >= READ_MAX or Now() - start >= Budget()
+    at = at + 1
+  end
+end
+local function ReadTo(from, total, wait)
+  local start, last = Now(), math.min(total, from + READ_MAX)
+  at = from
+  repeat
+    local stop = math.min(last, at + 25) -- (Daniel's /profit diag: about 28 µs per auction, 11 ms per frame with 250)
+    while at < stop do
+      if pcall(Batch, stop, wait) then break end
+      if wait then return at end -- not ready yet: again in the next frame
+      at = at + 1
+    end
+  until at < stop or at >= last or Now() - start >= Budget()
   Took("read", Now() - start)
+  return at
+end
+local function readChunk() S.done = ReadTo(S.done, S.total) end
+
+-- (Daniel 25.12.2026: "iteriere jetzt noch den vollscan"; diag: 21 to 47 s of waiting for the list, only then 12 to 37 s
+-- of reading) what has come is read while the rest still arrives. Whether the game keeps its order meanwhile is not
+-- known, so every 512th offer is noted (raw.probe) and looked at again when the list is complete: one that differs (or
+-- an owner that was missing and is there now: own auctions are left out by it) throws the early part away and all is
+-- read as before. /profit diag "scan" says how much was read ahead, or that it was thrown away.
+local function Ahead(n)
+  if n <= 0 or (S.held and n == S.held) then return end -- the list of the scan before is still there
+  S.held = nil
+  if n < S.early then raw, S.early = NewRaw(), 0 raw.probe = {} end
+  if S.early < n then S.early = ReadTo(S.early, n, true) end
+end
+local function AheadHolds(n)
+  if S.early == 0 or S.early > n then return S.early == 0 end
+  for _, p in ipairs(raw.probe) do
+    local ok, _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = pcall(ns.AH.GetReplicateItemInfo, p[1])
+    if not ok or ns.Num(itemID) ~= p[2] or ns.Num(count) ~= p[3] or (ns.Num(buyout) or 0) ~= p[4] then return false end
+    if owner ~= nil and issecret(owner) then owner = nil end
+    if (owner or false) ~= p[5] then return false end
+  end
+  return true
 end
 
 local drawn = 0
@@ -657,12 +730,14 @@ local function onUpdate(_, dt)
     if not S.lastUpdate and elapsed >= 5 and n > 0 and elapsed - S.polledAt >= POLL_SETTLE then S.lastUpdate = elapsed - SETTLE end
     if S.lastUpdate and elapsed - math.max(S.lastUpdate, S.evt and S.polledAt or -1) >= SETTLE then
       if n == 0 then return fail("Das Auktionshaus hat keine Auktionen geschickt (leer oder vom Spiel noch gesperrt). Knopf ist wieder frei.") end
-      S.phase, S.total, S.done = "reading", n, 0
+      if AheadHolds(n) then S.kept = S.early else raw, S.early, S.lost = NewRaw(), 0, S.early end
+      S.phase, S.total, S.done = "reading", n, S.early
       if T then T.waitS, T.readT0, T.readFrames = elapsed, GetTime(), 0 end
     elseif elapsed > TIMEOUT then
       return fail("Keine Antwort vom Auktionshaus nach 2 min (das Spiel sperrt den Vollscan wohl noch). Knopf ist wieder frei.")
     else
-      S.msg = ("Warte auf das Auktionshaus... %d s"):format(math.floor(elapsed))
+      Ahead(n)
+      S.msg = ("Warte auf das Auktionshaus... %d s"):format(math.floor(elapsed)) .. (S.early > 0 and (", %d schon gelesen"):format(S.early) or "")
     end
   elseif S.phase == "reading" then
     if n > S.total then S.total, S.grew = n, (S.grew or 0) + 1 end -- (18.12.2026) more pieces came: read on
@@ -695,6 +770,10 @@ end
 
 local function Begin(passive)
   raw = NewRaw()
+  raw.probe = {}
+  S.early, S.kept, S.lost = 0, nil, nil
+  S.held = not passive and math.floor(ns.Num(ns.Call(ns.AH.GetNumReplicateItems)) or 0) or nil
+  if S.held == 0 then S.held = nil end
   elapsed = 0
   T = { mem0 = Mem() }
   S.startT = GetTime()

@@ -1993,7 +1993,8 @@ ns.NameFn(ns.Refresh, "Window.lua Refresh")
 -- a cast or the game's craft queue), however long the queue runs
 function ns.RefreshSoon()
   if not (W and W:IsShown()) then return end
-  ns.WhenIdle("Hauptfenster", ns.Refresh, 1)
+  -- (Daniel 25.12.2026: "Neuberechnung der Listen dauert es auch ewig") 0.3 s, was 1 s: a redraw costs a few ms now
+  ns.WhenIdle("Hauptfenster", ns.Refresh, 0.3)
 end
 -- (14.11.2026) the progress of a running scan: the status line only, not the whole window
 function ns.RefreshStatus() if W and W:IsShown() and W.built then ns.Try(DrawStatus) end end

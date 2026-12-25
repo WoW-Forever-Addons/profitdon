@@ -440,11 +440,11 @@ function ns.Busy()
   local n = type(T) == "table" and ns.Num(ns.Call(T.GetRemainingRecasts)) or 0
   return n > 0
 end
-local idleWork, idleArmed = {}, false
+local idleWork, idleArmed = {}, false -- idleArmed: when the timer comes (GetTime), false without one
 local function RunIdle()
   idleArmed = false
   if not next(idleWork) then return end
-  if ns.Busy() then idleArmed = true ns.After(1, RunIdle) return end
+  if ns.Busy() then idleArmed = math.huge ns.After(1, RunIdle) return end
   local list = idleWork
   idleWork = {}
   for _, fn in pairs(list) do ns.Try(fn) end
@@ -455,7 +455,10 @@ ns.NameFn(RunIdle, "Core.lua idle")
 function ns.WhenIdle(key, fn, delay)
   idleWork[key] = fn
   NoteWhere(fn, 2) -- (22.11.2026) the slow-call log names each idle job's place, not the first caller's
-  if not idleArmed then idleArmed = true ns.After(delay or 0.3, RunIdle) end
+  -- (25.12.2026) a shorter wait asked for later was held up by the longer one already running (a finished list waited for
+  -- the second of ns.RefreshSoon); the later timer then finds nothing to do
+  local at = (ns.Call(GetTime) or 0) + (delay or 0.3)
+  if not idleArmed or (idleArmed ~= math.huge and at < idleArmed - 0.01) then idleArmed = at ns.After(delay or 0.3, RunIdle) end
 end
 -- (24.11.2026, Ruckler, DonMonitor Laptop at login: `call Report.lua:445` 38.8 ms, `Crafts.lua:191` 9.4 ms,
 -- `Crafts.lua:608` 9.0 ms; Ironforge while cooking: the profession window read up to 27 ms) work of many steps as a
@@ -466,18 +469,27 @@ end
 ns.JOB_MS = 4
 -- (Daniel 25.12.2026: "Neuberechnung der Listen dauert es auch ewig") the window open and no fight: the player waits for the
 -- list, 7 ms a frame (under SLOW_MS, the slow-call log)
+-- (Daniel 25.12.2026, again; diag: 10 to 17 frames a second at the auction house, so 7 ms a frame are 7 % of the time and
+-- half a second of work took eight) a slow frame gets more: a quarter of its length, at most JOB_SLOW ms. Measured with
+-- the frames of the game itself, so a list is there after about the same time at any frame rate.
+ns.JOB_SLOW = 30
+local jobDt, jobDt0 = 0, 0 -- the shorter of the last two frames: a single long one is not made longer still
 local function JobMs()
   local fight = rawget(_G, "InCombatLockdown")
-  if ns.WindowTab and ns.WindowTab() and not (fight and fight()) then return ns.JOB_MS * 1.75 end
+  if ns.WindowTab and ns.WindowTab() and not (fight and fight()) then
+    return math.max(ns.JOB_MS * 1.75, math.min(ns.JOB_SLOW, jobDt * 1000 / 4))
+  end
   return ns.JOB_MS
 end
+ns.JobMs = JobMs -- (tests)
 local jobList, jobFrame = {}, nil
 local function JobClock() local f = rawget(_G, "debugprofilestop") return type(f) == "function" and f or nil end
-local function JobRun(j, all)
+-- left: the ms of this frame's slice still unused (a job before this one ended early)
+local function JobRun(j, all, left)
   local clock = JobClock()
   repeat
     local t0 = clock and clock() or 0
-    j.start, j.started, j.ms = t0, true, JobMs()
+    j.start, j.started, j.ms = t0, true, left or JobMs()
     local ok, err = coroutine.resume(j.co)
     local ms = clock and (clock() - t0) or 0
     if ms >= SLOW_MS then pcall(NoteSlow, "job " .. j.key, j.fn, ms) end
@@ -506,18 +518,25 @@ local function JobNew(key, fn, fail)
   j.co = coroutine.create(function() fn(pause) end)
   return j
 end
-local function JobTick()
-  local j = jobList[1]
-  while j and j.dead do
-    table.remove(jobList, 1)
-    if j.again then
-      local n = JobNew(j.key, j.fn, j.fail)
-      table.insert(jobList, 1, n)
+local function JobTick(_, dt)
+  dt = tonumber(dt) or 0
+  jobDt, jobDt0 = math.min(dt, jobDt0), dt
+  local clock, ms = JobClock(), JobMs()
+  local t0 = clock and clock() or 0
+  repeat
+    local j = jobList[1]
+    while j and j.dead do
+      table.remove(jobList, 1)
+      if j.again then
+        local n = JobNew(j.key, j.fn, j.fail)
+        table.insert(jobList, 1, n)
+      end
+      j = jobList[1]
     end
-    j = jobList[1]
-  end
-  if not j then if jobFrame then jobFrame:SetScript("OnUpdate", nil) end return end
-  JobRun(j)
+    if not j then if jobFrame then jobFrame:SetScript("OnUpdate", nil) end return end
+    JobRun(j, nil, clock and ms - (clock() - t0) or nil)
+    -- (25.12.2026) short jobs in one frame, not one frame each
+  until not (j.dead and clock and ms - (clock() - t0) > 1)
 end
 -- first: before the jobs that wait (they go on after it)
 function ns.Job(key, fn, fail, first)
