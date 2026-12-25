@@ -21,6 +21,21 @@ local function Sorts()
   return { { sortOrder = E and E.Price or 0, reverseSort = false } }
 end
 
+-- (25.12.2026) the offers of one item: Blizzard's own window sorts stacked ware by Price, single pieces by Buyout. Which
+-- of the two an item is shows only in the answer: both, the server takes what it knows (else the cheapest piece can be
+-- missing on the first page).
+local function DetailSorts()
+  local E = Enum and Enum.AuctionHouseSortOrder
+  return { { sortOrder = E and E.Price or 0, reverseSort = false }, { sortOrder = E and E.Buyout or 4, reverseSort = false } }
+end
+-- every search for the offers of an item goes through here: a single piece can only be bought while its offers are the
+-- last ones asked for (seen on Forever by other addons), BuyNow looks again otherwise
+local asked
+local function Ask(key)
+  asked = type(key) == "table" and ns.Num(key.itemID) or nil
+  ns.Call(ns.AH.SendSearchQuery, key, DetailSorts(), false)
+end
+
 -- highest price per unit that still pays
 local function MaxUnit(kind, id, entry)
   if kind == "vendor" then local sell = ns.Prices.Sell(id) return sell and (sell - 0.5) end
@@ -36,23 +51,70 @@ end
 -- Blizzard's search line only gets the name: a second query of its own pushed Profitdon's out (only one runs at a time).
 local function Detail(key)
   B.key, B.state, B.msg = key, "searching", "Suche aktuelle Angebote..."
-  ns.Call(ns.AH.SendSearchQuery, key, Sorts(), false)
-  local asked = B.entry
+  local mark = {}
+  B.asked = mark
+  local function go()
+    if B.asked ~= mark or B.state ~= "searching" then return end
+    if ns.ComWaiting() then ns.After(0.2, go) else Ask(key) end
+  end
+  go()
   ns.After(3, function()
-    if B.entry == asked and B.state == "searching" and not B.retried then
-      B.retried = true
-      ns.Call(ns.AH.SendSearchQuery, key, Sorts(), false)
-    end
+    if B.asked ~= mark or B.state ~= "searching" then return end
+    B.retried = true
+    Ask(key)
+    -- (25.12.2026) no answer to the second one either: the row stood at "Suche aktuelle Angebote..." for good
+    ns.After(6, function()
+      if B.asked ~= mark or B.state ~= "searching" then return end
+      B.state, B.msg = "idle", "Keine Antwort vom Auktionshaus. Zeile nochmal anklicken."
+      notify()
+    end)
   end)
 end
+-- the item's own search without the list by name: an item without variants
+local function DetailById()
+  local key = ns.Call(ns.AH.MakeItemKey, B.id)
+  if not key then B.state, B.msg = "idle", "Suche nicht möglich." return end
+  Detail(key)
+end
+-- what stands on the shopping list is bought by its ID; a list by name can lack it (first page only, another's answer)
+local function ById(kind) return kind == "mats" or kind == "crate" or kind == "writ" or kind == "ah" end
+-- (25.12.2026) a quote of the game still open when something else is picked: given back, else the next purchase fails
+local function DropQuote()
+  if B.state == "quote" or B.state == "requote" then ns.Call(ns.AH.CancelCommoditiesPurchase) end
+end
+ns.DropQuote = DropQuote
 
 -- (Durchsicht der Rechnungen 15.11.2026) a purchase the game has not answered yet. The search that follows a purchase
 -- (0.6 / 0.8 s) can come before the answer: entry.need is still the old number then, and the same amount stood ready a
 -- second time. What is on its way counts as there already (Need), for 10 s (after 8 s the signal says "unclear").
 local waiting
+-- (25.12.2026) with a slow server several purchases wait at once: the older single pieces by auction (waitMore), the older
+-- stacked ones in order (waitCom, their answer names nothing). All of them count as on their way.
+local waitMore, waitCom = {}, {}
 local function Pending(id)
-  if waiting and waiting.id == id and GetTime() - (waiting.t or 0) < 10 then return waiting.qty or 0 end
-  return 0
+  local n = 0
+  local function add(w) if w and w.id == id and GetTime() - (w.t or 0) < 10 then n = n + (w.qty or 0) end end
+  add(waiting)
+  for _, w in pairs(waitMore) do add(w) end
+  for _, w in ipairs(waitCom) do add(w) end
+  return n
+end
+-- a stacked purchase sent and not answered: a search in between can spoil it ("Internal auction error"), so the searches
+-- wait for the answer, at most ns.ANSWER_SEC
+ns.ANSWER_SEC = 3
+local ComWaiting
+function ns.ComWaiting() return ComWaiting() end
+function ComWaiting() return waiting and waiting.commodity and not waiting.errAt and GetTime() - (waiting.t or 0) < ns.ANSWER_SEC or false end
+-- the same row: the list on screen builds its rows anew, B.entry follows them (ns.Rewant)
+local function SameRow(e, kind) return B.entry and (B.entry == e or (kind == "mats" and B.kind == "mats" and B.entry.id == e.id)) or false end
+-- the row searched anew after a purchase or a refusal
+local Again
+function Again(sec, e, kind)
+  ns.After(sec, function()
+    if not (e and SameRow(e, kind)) or B.state ~= "idle" then return end
+    if ComWaiting() then return Again(0.3, e, kind) end
+    ns.Select(B.entry, kind)
+  end)
 end
 local function Need(entry)
   local n = entry and tonumber(entry.need)
@@ -62,15 +124,25 @@ end
 ns.BuyNeed = Need -- (tests)
 -- (Durchsicht 15.11.2026) a second single-piece purchase sent before the first was answered wrote over `waiting`: the
 -- first answer found no record (flips, deBuys and the mailbox count missed it). The older ones wait here by auction.
-local waitMore = {}
 local function Park()
+  if waiting and waiting.commodity and GetTime() - (waiting.t or 0) < 10 then waitCom[#waitCom + 1] = waiting return end
   if waiting and not waiting.commodity and waiting.auctionID and GetTime() - (waiting.t or 0) < 10 then waitMore[waiting.auctionID] = waiting end
+end
+-- an auction already bid on and not answered: bid on again it came back as an error and counted as a second purchase
+local function OpenAuction(id)
+  if waiting and not waiting.commodity and waiting.auctionID == id and GetTime() - (waiting.t or 0) < 10 then return true end
+  return waitMore[id] and GetTime() - (waitMore[id].t or 0) < 10 or false
+end
+-- single pieces planned: the scans in the background wait a moment (their searches would make the purchase go nowhere)
+local function ItemReady()
+  return B.state == "ready" and B.plan and not B.plan.post and B.isCommodity == false and GetTime() - (B.itemAt or 0) < 10 or false
 end
 local function Failed(w)
   if w and ns.Ledger and ns.Ledger.Unexpect and ns.BuyMethod then ns.Ledger.Unexpect(w.method or ns.BuyMethod(w.kind), -(w.cost or 0)) end
 end
 
 function ns.Select(entry, kind, keepWant)
+  DropQuote()
   if not keepWant or B.entry ~= entry then B.want, B.wantAuto, B.postQty, B.postUnit, B.offers = nil, nil, nil, nil, nil end
   -- (Daniel 08.11.2026: "wenn ich dann die mats anklicke, dass direkt die passende anzahl für den kauf vorausgewählt sind") a mat
   -- of the shopping list starts with what is missing as the amount (cheapest offers first, the field can change it)
@@ -95,11 +167,23 @@ function ns.Select(entry, kind, keepWant)
     B.state, B.msg, B.name = "browsing", "Suche aktuelle Angebote...", name
     ns.browseOwner = "buy" -- (20.11.2026) the browse answer is Buy.lua's, not the page Kaufen's (AHPage.lua)
     local query = { searchString = name, sorts = Sorts(), filters = {}, itemClassFilters = {} }
-    ns.Call(ns.AH.SendBrowseQuery, query)
+    local function send()
+      if B.entry ~= entry or B.state ~= "browsing" then return end
+      if ComWaiting() then ns.After(0.2, send) return end
+      ns.browseOwner = "buy"
+      ns.Call(ns.AH.SendBrowseQuery, query)
+    end
+    send()
     ns.After(3, function()
       if B.entry == entry and B.state == "browsing" and not B.retried then
         B.retried = true
         ns.Call(ns.AH.SendBrowseQuery, query)
+        ns.After(5, function()
+          if B.entry ~= entry or B.state ~= "browsing" then return end
+          if ById(B.kind) then DetailById()
+          else B.state, B.msg = "idle", "Keine Antwort vom Auktionshaus. Zeile nochmal anklicken." end
+          notify()
+        end)
       end
     end)
   else
@@ -137,14 +221,17 @@ function ns.ShowInAH(id)
 end
 
 -- the offer of this row is gone: the row is marked, the next one of the list is searched
+-- (25.12.2026) crates and writs are built anew on every draw: found again by their key, not as the same table ("Weg. Das
+-- war die letzte Zeile." on the first of 30)
 local function Gone()
   local e, kind = B.entry, B.kind
   if not e or kind == "mats" or kind == "ah" then return end
-  e.gone = true
+  e.gone, e.soldOut = true, time()
+  local k = kind == "writ" and "quest" or kind == "crate" and "id" or nil
   local list = ns.VisibleList and ns.VisibleList(kind) or ns.lists[kind] or {}
   local nxt, after = nil, false
   for _, x in ipairs(list) do
-    if x == e then after = true elseif after and not x.gone then nxt = x break end
+    if x == e or (k and x[k] ~= nil and x[k] == e[k]) then after = true elseif after and not x.gone then nxt = x break end
   end
   if not nxt then B.msg = "Weg. Das war die letzte Zeile." return end
   B.msg = "Weg. Suche die nächste Zeile..."
@@ -174,6 +261,12 @@ local function SpendOne(one)
   return one, false
 end
 
+-- the shopping list's row over its limit (or without one): what the bar offers to buy anyway
+local function Over(qty, price, limit)
+  B.over = { qty = qty, price = price, limit = limit }
+  B.msg = limit and ("Billigstes jetzt %s je Stück, über der Grenze %s."):format(ns.Money(price), ns.Money(limit))
+    or ("Billigstes jetzt %s je Stück, noch kein Vergleichspreis."):format(ns.Money(price))
+end
 local function PlanCommodity()
   local id = B.id
   local n = ns.Num(ns.Call(ns.AH.GetNumCommoditySearchResults, id)) or 0
@@ -192,7 +285,11 @@ local function PlanCommodity()
   B.ownOffers = B.kind == "ah" and next(own) and own or nil
   B.over = nil
   local maxUnit = MaxUnit(B.kind, id, B.entry)
-  if not maxUnit or B.kind == "de" then B.plan, B.msg = nil, "Keine Stapelware." return end
+  if B.kind == "de" then B.plan, B.msg = nil, "Keine Stapelware." return end
+  -- (25.12.2026) an item without any known price (never in a scan) has no limit: it said "Keine Stapelware." and could not
+  -- be bought at all. The bar offers it at the live price (B.over below).
+  local noLimit = not maxUnit
+  maxUnit = maxUnit or 0
   local spend, byMoney = SpendOne(res[1] and res[1].unitPrice)
   -- (Daniel 20.11.2026, page Kaufen) the offers kept for the price preview, and what the gold (and the cap per click)
   -- buys at most, cheapest first
@@ -228,7 +325,9 @@ local function PlanCommodity()
     B.plan = { commodity = true, qty = qty, total = total, avg = total / qty, top = top, want = B.want,
       short = qty < B.want and (total + (top or 0) > spend and (byMoney and "Gold" or "cap") or "ah") or nil,
       profit = value and value - total or nil }
-    B.msg = nil
+    local short = B.kind == "mats" and B.plan.short
+    B.msg = short and ({ Gold = "Das Gold reicht für %d von %d.", cap = "%d von %d je Klick (Höchstbetrag je Klick in den Optionen), danach weiter klicken.",
+      ah = "Nur %d von %d im Auktionshaus." })[short]:format(qty, B.want) or nil
     return
   end
   local qtyCap = B.kind == "mats" and Need(B.entry) or nil
@@ -247,6 +346,8 @@ local function PlanCommodity()
       if nxt and nxt > maxUnit then
         B.plan.limited = maxUnit
         B.msg = ("%d von %d bis %s je Stück, der Rest kostet ab %s. Menge eintippen kauft ohne Grenze."):format(qty, qtyCap, ns.Money(maxUnit), ns.Money(nxt))
+      elseif nxt then -- (25.12.2026) fewer than asked for, and nothing said why
+        B.msg = (byMoney and "Das Gold reicht für %d von %d." or "%d von %d je Klick (Höchstbetrag je Klick in den Optionen), danach weiter klicken."):format(qty, qtyCap)
       end
     end
   else
@@ -258,8 +359,7 @@ local function PlanCommodity()
       -- (Daniel 10.12.2026, Bild Frost Oil 60s 50c, Grenze 52s 38c: "aber wenn ich es doch kaufen will?", gewählt "Knopf
       -- Trotzdem kaufen") a row of the shopping list over its limit: the bar offers to buy what is missing at the live price
       if B.kind == "mats" and (qtyCap or 0) >= 1 then
-        B.over = { qty = math.floor(qtyCap), price = res[1].unitPrice, limit = maxUnit }
-        B.msg = ("Billigstes jetzt %s je Stück, über der Grenze %s."):format(ns.Money(res[1].unitPrice), ns.Money(maxUnit))
+        Over(math.floor(qtyCap), res[1].unitPrice, not noLimit and maxUnit or nil)
       end
       Gone()
     elseif not res[1] then B.msg = "Keine Angebote gefunden. Zeile nochmal anklicken." end
@@ -374,20 +474,34 @@ local function PlanItem()
   local one
   for i = 1, math.min(n, 200) do
     local r = ns.Call(ns.AH.GetItemSearchResultInfo, B.key, i)
-    local p = type(r) == "table" and not r.containsOwnerItem and ns.Num(r.buyoutAmount)
+    local p = type(r) == "table" and not r.containsOwnerItem and not r.containsAccountItem and ns.Num(r.buyoutAmount)
     if p and p > 0 and (not one or p < one) then one = p end
   end
   local spend, byMoney = SpendOne(one)
   local best, capped, low
-  local ahOffers, ownOffers = {}, {}
+  B.over = nil
+  -- (25.12.2026) an amount typed (or "Trotzdem kaufen") lifts the limit for single pieces as for stacked ware
+  local typed = B.kind == "mats" and B.want and not B.wantAuto and B.want >= 1
+  local there
+  local ahOffers, ownOffers, pend, pendLow = {}, {}, nil, nil
   for i = 1, math.min(n, 200) do
     local r = ns.Call(ns.AH.GetItemSearchResultInfo, B.key, i)
     if i == 1 and type(r) == "table" and type(r.itemLink) == "string" and KeyStr(B.key) then
       ns.keyLinks[KeyStr(B.key)] = r.itemLink
       ns.LearnSuffixLink(r.itemLink)
     end
-    local price = type(r) == "table" and not r.containsOwnerItem and ns.Num(r.auctionID) and ns.Num(r.buyoutAmount)
+    local price = type(r) == "table" and not r.containsOwnerItem and not r.containsAccountItem and ns.Num(r.auctionID) and ns.Num(r.buyoutAmount)
     if price and price > 0 and (not low or price < low) then low = price end
+    if price and OpenAuction(ns.Num(r.auctionID)) then
+      -- like offers stand in one row: the others of it are still there, cheaper than what comes next
+      local more = (ns.Num(r.quantity) or 1) - 1
+      pend = true
+      if more > 0 and price > 0 then
+        pendLow = math.min(pendLow or price, price)
+        if B.kind == "ah" then for _ = 1, math.min(200, more) do ahOffers[#ahOffers + 1] = price end end
+      end
+      price = nil
+    end
     -- (24.11.2026) the player's own auctions, for the price list of the page Kaufen
     local mine = type(r) == "table" and r.containsOwnerItem and ns.Num(r.buyoutAmount)
     if mine and mine > 0 then ownOffers[mine] = (ownOffers[mine] or 0) + math.max(1, ns.Num(r.quantity) or 1) end
@@ -405,13 +519,15 @@ local function PlanItem()
         -- (08.11.2026) a Waylaid Crate: the cheapest offer up to its price limit, the cheaper the better
         d = maxUnit and price / q <= maxUnit and { profit = maxUnit * q - price } or nil
       elseif B.kind == "mats" then
-        local left = Need(B.entry) or q
-        if left <= 0 then B.msg = ns.MatsThereText(B.entry) end
-        d = maxUnit and price / q <= maxUnit and q <= left and { profit = maxUnit * q - price } or nil
+        local left = typed and B.want or Need(B.entry) or q
+        if left <= 0 then there = ns.MatsThereText(B.entry) end
+        if typed then d = { profit = -price }
+        else d = maxUnit and price / q <= maxUnit and q <= left and { profit = maxUnit * q - price } or nil end
       elseif B.kind == "ah" then
         -- (page Kaufen) the cheapest auction, one a click, while the amount is not reached
         d = (B.want or 0) >= 1 and { profit = -price } or nil
-        ahOffers[#ahOffers + 1] = price
+        -- (25.12.2026) like offers stand in one row with their number
+        for _ = 1, math.min(200, math.max(1, ns.Num(r.quantity) or 1)) do ahOffers[#ahOffers + 1] = price end
       end
       if d and price > spend then capped = true end
       if d and price <= spend and (not best or d.profit > best.profit) then
@@ -419,9 +535,16 @@ local function PlanItem()
       end
     end
   end
-  if low then ns.fresh[B.id] = { p = low, t = time() } ns.SellDirty() end
+  -- (25.12.2026) one dear variant ("of X") picked in Kaufen says nothing about the cheapest of the item
+  local known = B.kind == "ah" and (ns.Num(B.key.itemSuffix) or 0) ~= 0 and (ns.FreshLow(B.id) or ns.Prices.Low(B.id))
+  if low and not (known and low > known) then ns.fresh[B.id] = { p = low, t = time() } ns.SellDirty() end
+  if best and pendLow and best.price > pendLow then best = nil end -- waits for the answer instead of the dearer one
   B.plan = best
   B.msg = nil
+  if pend and not best then
+    local e, kind = B.entry, B.kind
+    ns.After(1.5, function() if SameRow(e, kind) and B.state == "ready" and not B.plan then ns.Select(B.entry, kind, true) end end)
+  end
   if B.kind == "ah" then
     -- (page Kaufen) single auctions: the offers cheapest first; Max = as many as the gold pays one after another
     table.sort(ahOffers)
@@ -434,13 +557,18 @@ local function PlanItem()
     B.ladder, B.maxQty, B.avail = nil, can, #ahOffers
     B.itemOffers = ahOffers
     B.ownOffers = next(ownOffers) and ownOffers or nil
+    if pend and not best then B.msg = "Der letzte Kauf ist noch nicht beantwortet..." return end
     if not best then B.msg = n == 0 and "Keine Angebote gefunden." or (B.want or 0) < 1 and "Menge eintragen."
       or (byMoney and "Nicht genug Gold." or "Teurer als der Höchstbetrag je Klick.") end
     return
   end
+  if pend and not best then B.msg = "Der letzte Kauf ist noch nicht beantwortet..." return end
   if not best then
     B.msg = capped and (byMoney and "Nicht genug Gold." or "Teurer als der Höchstbetrag je Klick.") or "Nichts mehr unter dem Grenzpreis."
-    if n == 0 then B.msg = "Keine Angebote gefunden. Zeile nochmal anklicken."
+    if there then B.msg = there
+    elseif n == 0 then B.msg = "Keine Angebote gefunden. Zeile nochmal anklicken."
+    elseif not one then B.msg = "Keine Angebote zum Sofortkauf gefunden."
+    elseif B.kind == "mats" and not capped then Over(math.max(1, math.floor(Need(B.entry) or 1)), one, maxUnit) B.over.single = true
     elseif not capped then Gone() end
   end
 end
@@ -515,9 +643,9 @@ function ns.BoughtText(id, money)
 end
 ns.SIGNAL_SEC = 20
 local SOUND = { ok = 120, fail = 847 } -- LOOT_WINDOW_COIN_SOUND, igQuestFailed
-local function Signal(id, state, qty, cost)
+local function Signal(id, state, qty, cost, why)
   if not id then return end
-  local e = { state = state, qty = qty, cost = cost, t = GetTime() }
+  local e = { state = state, qty = qty, cost = cost, t = GetTime(), why = why }
   ns.lastBuy[id] = e
   if state == "ok" then
     local s = ns.boughtSum[id] or { qty = 0, cost = 0 }
@@ -527,7 +655,7 @@ local function Signal(id, state, qty, cost)
   if SOUND[state] then ns.Call(PlaySound, SOUND[state], "Master") end
   local name = ns.ItemInfo(id) or ("Item " .. id)
   if state == "ok" then ns.Print(("|cff4fd16bGekauft:|r %d× %s für %s"):format(qty or 1, name, ns.Money(cost or 0)))
-  elseif state == "fail" then ns.Print(("|cffe0524aKauf fehlgeschlagen:|r %d× %s, nichts abgebucht."):format(qty or 1, name))
+  elseif state == "fail" then ns.Print(("|cffe0524aKauf fehlgeschlagen:|r %d× %s, nichts abgebucht%s."):format(qty or 1, name, why and (" (" .. why .. ")") or ""))
   elseif state == "sent" then
     ns.After(8, function()
       if ns.lastBuy[id] == e then Signal(id, "unclear", qty, cost) notify() end
@@ -542,23 +670,59 @@ function ns.BuySignal(id)
   if not e or GetTime() - e.t > ns.SIGNAL_SEC then return nil end
   local what = ("%d für %s"):format(e.qty or 1, ns.Money(e.cost or 0))
   if e.state == "ok" then return "ok", "Gekauft: " .. what, "ff4fd16b" end
-  if e.state == "fail" then return "fail", "Kauf fehlgeschlagen (" .. what .. "), nichts abgebucht", "ffe0524a" end
+  if e.state == "fail" then return "fail", "Kauf fehlgeschlagen (" .. what .. "), nichts abgebucht" .. (e.why and (": " .. e.why) or ""), "ffe0524a" end
   if e.state == "unclear" then return "unclear", "Keine Antwort vom AH zu " .. what .. ": Taschen und Gold prüfen", "ffe6b422" end
   return "sent", "Kauf gesendet: " .. what .. " ...", "ffe6b422"
 end
 
+-- (25.12.2026) the quote did not come: nothing was bought, the purchase is given back and the row searched anew
+ns.QUOTE_SEC = 10
+local function QuoteLost(tok, p, msg, why)
+  if B.quoteTok ~= tok or B.plan ~= p or B.state ~= "quote" then return end
+  local id, e, kind = B.id, B.entry, B.kind
+  DropQuote()
+  B.state, B.plan, B.msg = "idle", nil, msg
+  Signal(id, "fail", p.qty, p.total, why)
+  Again(0.8, e, kind)
+  notify()
+end
+local function QuoteWatch(p)
+  local tok = {}
+  B.quoteTok = tok
+  ns.After(ns.QUOTE_SEC, function() QuoteLost(tok, p, "Das Auktionshaus hat nicht geantwortet, nichts gekauft.", "keine Antwort vom Auktionshaus") end)
+end
+local function SendConfirm(total)
+  local p = B.plan
+  Park()
+  waiting = nil
+  ns.Call(ns.AH.ConfirmCommoditiesPurchase, B.id, p.qty)
+  waiting = { id = B.id, qty = p.qty, cost = total, kind = B.kind, commodity = true, t = GetTime(), money = ns.Num(ns.Call(GetMoney)) }
+  waiting.method = Announce(B.kind, total, p.qty)
+  B.msg = ("Kauf gesendet: %d für %s"):format(p.qty, ns.Money(total))
+  Signal(B.id, "sent", p.qty, total)
+  B.plan, B.state = nil, "idle"
+  local e, kind = B.entry, B.kind
+  Again(0.8, e, kind)
+end
 function ns.BuyNow()
   local p = B.plan
-  if not p or B.state ~= "ready" then return end
+  -- (25.12.2026) the price rose between the search and the click: the game's quote stands, one more click takes it
+  if p and B.state == "requote" then
+    if GetTime() - (B.quoteAt or 0) < 0.4 then return end
+    SendConfirm(p.total)
+    notify()
+    return
+  end
+  if not p or B.state ~= "ready" or p.blocked then return end
   if B.lockUntil and GetTime() < B.lockUntil then return end
   local spend = p.total or p.price or 0
   local since = B.armed and (GetTime() - B.armed)
   if since and since < 0.4 then return end
   -- (Durchsicht 11.11.2026) the second click says what is bought and what for; posting without a live offer (the price
   -- is the old scan's) asks for one too
-  if (spend >= ns.Opt("confirmAbove") or p.confirm) and not (since and since < 5) then
+  if (spend >= ns.Opt("confirmAbove") or p.confirm) and not (since and since < 5 and spend <= (B.armedFor or 0)) then
     local what = B.entry and B.entry.purpose
-    B.armed = GetTime()
+    B.armed, B.armedFor = GetTime(), spend -- (25.12.2026) the sum shown is confirmed, not a bigger one typed after it
     B.msg = p.confirm and (p.confirm .. " Zum Einstellen nochmal klicken.")
       or (("Großer Kauf (%s)%s: zum Bestätigen nochmal klicken."):format(ns.Money(spend), what and (", " .. what) or ""))
     notify()
@@ -572,6 +736,11 @@ function ns.BuyNow()
   elseif p.commodity then
     B.state, B.msg = "quote", "Preis wird bestätigt..."
     ns.Call(ns.AH.StartCommoditiesPurchase, B.id, p.qty)
+    if B.state == "quote" then QuoteWatch(p) end
+  elseif asked and asked ~= B.id then
+    -- another item was searched since (live check, profession scan): the purchase would go nowhere
+    ns.Select(B.entry, B.kind, true)
+    B.msg = "Angebote werden neu geladen, gleich nochmal klicken."
   else
     B.state = "buying"
     local ok = pcall(ns.AH.PlaceBid, p.auctionID, p.price)
@@ -583,7 +752,8 @@ function ns.BuyNow()
       Signal(B.id, "sent", p.qty, p.price)
     else B.msg = "Kauf abgelehnt." Signal(B.id, "fail", p.qty, p.price) end
     B.plan = nil
-    ns.After(0.6, function() if B.entry then ns.Select(B.entry, B.kind) end end)
+    local e, kind = B.entry, B.kind
+    ns.After(0.6, function() if e and SameRow(e, kind) and B.state == "buying" then ns.Select(B.entry, kind) end end)
   end
   notify()
 end
@@ -594,8 +764,26 @@ function ns.BuyOver()
   local o = B.over
   if not (o and B.entry and B.kind == "mats") then return false end
   ns.SetWant(o.qty)
+  B.over = nil
   if B.plan and B.state == "ready" then return ns.BuyNow() end
   return false
+end
+
+-- (25.12.2026) the list on screen has a newer row for the chosen mat (its count was changed, something else bought): the bar
+-- kept the old amount ("Kaufen: 10" for a row of 40). An amount typed stays.
+function ns.Rewant(e)
+  local old = B.entry
+  if not old or B.kind ~= "mats" or old == e then return end
+  -- a row without a limit (never scanned) stays one: the search gives a live price, not a limit
+  if e.src == old.src and e.total == old.total and old.maxUnit == nil then e.maxUnit = nil end
+  B.entry = e
+  if B.want and not B.wantAuto then return end
+  if e.need == old.need and e.maxUnit == old.maxUnit then return end
+  local n = Need(e) or 0
+  if n >= 1 then B.want, B.wantAuto = math.floor(n), true else B.want, B.wantAuto = nil, nil end
+  B.armed = nil
+  if B.state ~= "ready" then return end
+  if B.isCommodity then PlanCommodity() elseif B.isCommodity == false then PlanItem() end
 end
 
 -- the amount typed in the bar: plan again from the offers already found, else search again (Enter)
@@ -603,9 +791,10 @@ function ns.SetWant(n, search)
   n = tonumber(n)
   B.want, B.wantAuto = n and n >= 1 and math.floor(n) or nil, nil
   if not B.entry or B.kind == "post" then return end
+  if B.state == "requote" then DropQuote() B.state = "ready" end
   if B.kind == "ah" then B.entry.want = B.want or 0 end
   if B.state == "ready" and B.isCommodity then PlanCommodity() notify()
-  elseif B.state == "ready" and B.kind == "ah" and B.isCommodity == false then PlanItem() notify()
+  elseif B.state == "ready" and (B.kind == "ah" or B.kind == "mats") and B.isCommodity == false then PlanItem() notify()
   elseif search and B.state ~= "searching" and B.state ~= "browsing" and B.state ~= "quote" then ns.Select(B.entry, B.kind, true) end
 end
 
@@ -613,8 +802,11 @@ end
 -- search the first row of the list on screen; (11.11.2026) one step of "Alle herstellen" per key press, since
 -- 15.11.2026 in the Herstellfenster beside the profession window (CraftWin.lua ns.CraftClick)
 function ns.NextClick()
-  if B.plan and B.state == "ready" then return ns.BuyNow() end
-  if B.state == "searching" or B.state == "quote" or B.state == "buying" then return end
+  -- a raised price is taken with the button only: the key is pressed again and again without looking
+  if B.state == "requote" then return end
+  -- (25.12.2026) a recipe stands in the bar: the mat chosen before it is not bought unseen
+  if B.plan and B.state == "ready" and not (ns.HeadShown and ns.HeadShown()) then return ns.BuyNow() end
+  if B.state == "searching" or B.state == "browsing" or B.state == "quote" or B.state == "buying" then return end
   if ns.CraftClick and ns.CraftClick() then return end
   if ns.SelectFirst then ns.SelectFirst() end
 end
@@ -636,7 +828,9 @@ local function KeepBook(id)
   end
   local full = ns.AH.HasFullCommoditySearchResults and ns.Call(ns.AH.HasFullCommoditySearchResults, id)
   ns.liveBook[id] = { t = time(), rows = rows, full = full and true or false }
-  if rows[1] then ns.fresh[id] = { p = rows[1].unitPrice, t = time() } ns.SellDirty() end
+  if rows[1] then ns.fresh[id] = { p = rows[1].unitPrice, t = time() } ns.SellDirty()
+  -- (25.12.2026) nobody else offers it any more: the old price said "unterboten" for good
+  elseif full then ns.Prices.SaveItem(nil, id, nil) ns.fresh[id] = nil ns.SellDirty() end
   ns.liveVer = (ns.liveVer or 0) + 1
   if ns.ShopLists then ns.ShopLists.Alarm(id, rows[1] and rows[1].unitPrice or nil) end -- (24.11.2026) price alarms
 end
@@ -650,7 +844,7 @@ local function KeepItemBook(id, key)
   local rows, offers = {}, {}
   for i = 1, math.min(n, 500) do
     local r = ns.Call(ns.AH.GetItemSearchResultInfo, key, i)
-    local p = type(r) == "table" and not r.containsOwnerItem and ns.Num(r.buyoutAmount)
+    local p = type(r) == "table" and not r.containsOwnerItem and not r.containsAccountItem and ns.Num(r.buyoutAmount)
     if p and p > 0 then
       local q = math.max(1, ns.Num(r.quantity) or 1)
       rows[#rows + 1] = { unitPrice = p, quantity = q }
@@ -680,7 +874,7 @@ local function LiveNext()
   if not ns.ScanState.open then L.queue = {} notify() return end
   local id = table.remove(L.queue, 1)
   if not id then L.done = time() notify() return end
-  if B.state == "searching" or B.state == "browsing" or B.state == "quote" or B.state == "buying" then
+  if B.state == "searching" or B.state == "browsing" or B.state == "quote" or B.state == "requote" or B.state == "buying" or ComWaiting() or ItemReady() then
     table.insert(L.queue, 1, id)
     ns.After(1, LiveNext)
     return
@@ -688,7 +882,7 @@ local function LiveNext()
   local key = ns.Call(ns.AH.MakeItemKey, id)
   if not key then return LiveNext() end
   L.busy = id
-  ns.Call(ns.AH.SendSearchQuery, key, Sorts(), false)
+  Ask(key)
   ns.After(4, function() if L.busy == id then LiveNext() end end)
   notify()
 end
@@ -722,7 +916,7 @@ ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(_, key)
   end
   if B.state ~= "searching" and B.state ~= "ready" then return end
   if type(key) == "table" and ns.Num(key.itemID) ~= B.id then return end
-  B.isCommodity, B.state = false, "ready"
+  B.isCommodity, B.state, B.itemAt = false, "ready", GetTime()
   if B.kind == "post" then ns.PlanPost(false) else PlanItem() end
   notify()
 end)
@@ -766,7 +960,7 @@ local function PSAsk(id, try)
   local key = ns.Call(ns.AH.MakeItemKey, id)
   if not key then PS.miss = PS.miss + 1 return PSNext() end
   PS.busy, PS.try = id, try
-  ns.Call(ns.AH.SendSearchQuery, key, Sorts(), false)
+  Ask(key)
   local run = PS.run
   ns.After(4, function()
     if PS.run ~= run or PS.busy ~= id or PS.try ~= try then return end
@@ -787,7 +981,7 @@ PSNext = function()
   end
   -- a buy search or the live check runs, or the game takes no search right now: a moment later
   local L = ns.LiveState
-  local wait = B.state == "searching" or B.state == "browsing" or B.state == "quote" or B.state == "buying" or (L and L.busy)
+  local wait = B.state == "searching" or B.state == "browsing" or B.state == "quote" or B.state == "requote" or B.state == "buying" or ComWaiting() or ItemReady() or (L and L.busy)
   local ready = ns.AH.IsThrottledMessageSystemReady
   if not wait and ready and ns.Call(ready) == false then wait = true end
   if wait then
@@ -810,7 +1004,8 @@ end
 function ns.ProfScan(prof)
   if PS.running then return false end
   if not ns.ScanState.open then ns.Print("Dafür das Auktionshaus öffnen.") return false end
-  if ns.ScanBusy and ns.ScanBusy() then ns.Print("Der Vollscan läuft noch.") return false end
+  local ph = ns.ScanState.phase
+  if (ns.ScanBusy and ns.ScanBusy()) or ph == "waiting" or ph == "reading" or ph == "finishing" then ns.Print("Der Vollscan läuft noch.") return false end
   local ids = ns.ProfScanItems(prof)
   if #ids == 0 then ns.Print("Keine Rezeptdaten für diesen Beruf.") return false end
   -- (Daniel 16.11.2026: "Berufescann dauert ja ewig"; 412 searches for Engineering, 245 of the items on offer in his last
@@ -859,7 +1054,7 @@ ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(_, key)
   local offers = {}
   for i = 1, math.min(n, 500) do
     local r = ns.Call(ns.AH.GetItemSearchResultInfo, key, i)
-    local price = type(r) == "table" and not r.containsOwnerItem and ns.Num(r.buyoutAmount)
+    local price = type(r) == "table" and not r.containsOwnerItem and not r.containsAccountItem and ns.Num(r.buyoutAmount)
     if price and price > 0 then offers[#offers + 1] = { price, math.max(1, ns.Num(r.quantity) or 1) } end
   end
   local full = ns.AH.HasFullItemSearchResults and ns.Call(ns.AH.HasFullItemSearchResults, key)
@@ -870,67 +1065,166 @@ ns.On("AUCTION_HOUSE_CLOSED", function()
 end)
 
 ns.On("COMMODITY_PRICE_UPDATED", function(_, _, total)
-  if B.state ~= "quote" or not B.plan then return end
+  if (B.state ~= "quote" and B.state ~= "requote") or not B.plan then return end
   total = ns.Num(total)
-  if total and total <= B.plan.total then
-    ns.Call(ns.AH.ConfirmCommoditiesPurchase, B.id, B.plan.qty)
-    waiting = { id = B.id, qty = B.plan.qty, cost = total, kind = B.kind, commodity = true, t = GetTime(), money = ns.Num(ns.Call(GetMoney)) }
-    waiting.method = Announce(B.kind, total, B.plan.qty)
-    B.msg = ("Kauf gesendet: %d für %s"):format(B.plan.qty, ns.Money(total))
-    Signal(B.id, "sent", B.plan.qty, total)
-    B.plan, B.state = nil, "idle"
-    ns.After(0.8, function() if B.entry then ns.Select(B.entry, B.kind) end end)
-  else
-    ns.Call(ns.AH.CancelCommoditiesPurchase)
-    B.state, B.msg = "idle", "Preis gestiegen (" .. ns.Money(total or 0) .. "), neu suchen."
-    Signal(B.id, "fail", B.plan.qty, B.plan.total)
-    ns.After(0.5, function() if B.entry then ns.Select(B.entry, B.kind) end end)
+  if not total then return end
+  local p = B.plan
+  if B.state == "requote" then -- the quote moved while it stands: the button always names what would be paid
+    if total ~= p.total then
+      p.total, p.avg, B.quoteAt = total, total / p.qty, GetTime()
+      B.msg = ("Preis jetzt %s. Nochmal klicken kauft dazu."):format(ns.Money(total))
+      notify()
+    end
+    return
   end
+  if total <= p.total then SendConfirm(total) notify() return end
+  -- dearer than the search said: it gave up and searched again, on a busy auction house over and over. The quote stays
+  -- open now and the button names the new price; without a click it is given back.
+  local money = ns.Num(ns.Call(GetMoney))
+  if money and total > money then
+    DropQuote()
+    B.state, B.plan, B.msg = "idle", nil, "Preis gestiegen auf " .. ns.Money(total) .. ", dafür reicht das Gold nicht."
+    Signal(B.id, "fail", p.qty, total, "Gold reicht nicht")
+    notify()
+    return
+  end
+  -- bought for the vendor: over his price it is no purchase any more
+  local limit = B.kind == "vendor" and not B.want and MaxUnit(B.kind, B.id, B.entry)
+  if limit and total > limit * p.qty then
+    DropQuote()
+    B.state, B.plan, B.msg = "idle", nil, "Preis gestiegen auf " .. ns.Money(total) .. ", lohnt nicht mehr. Suche neu."
+    Signal(B.id, "fail", p.qty, total, "Preis gestiegen")
+    local e, kind = B.entry, B.kind
+    Again(0.8, e, kind)
+    notify()
+    return
+  end
+  local was = p.total
+  p.total, p.avg, p.top, p.profit = total, total / p.qty, nil, p.profit and (p.profit - (total - was)) or nil
+  B.state, B.quoteAt = "requote", GetTime()
+  B.msg = ("Preis gestiegen: jetzt %s statt %s. Nochmal klicken kauft dazu."):format(ns.Money(total), ns.Money(was))
+  local e, kind = B.entry, B.kind
+  -- as long as the game keeps the quote (its own window counts it down too), at most REQUOTE_SEC
+  local sec = ns.REQUOTE_SEC
+  local left = ns.AH.GetQuoteDurationRemaining and ns.Num(ns.Call(ns.AH.GetQuoteDurationRemaining))
+  if left and left > 1 then sec = math.min(sec, left - 0.5) end
+  ns.After(sec, function()
+    if B.plan ~= p or B.state ~= "requote" then return end
+    if SameRow(e, kind) then ns.Select(B.entry, kind) end
+  end)
+  notify()
+end)
+ns.REQUOTE_SEC = 12
+-- (25.12.2026) the game threw a request away (too many at once): waiting for a quote it was the purchase, and the button
+-- stood at "Preis wird bestätigt..." . The plan stays, one more click tries again.
+ns.On("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", function()
+  if B.state ~= "quote" or not B.plan then return end
+  DropQuote()
+  B.state, B.msg = "ready", "Das Auktionshaus war beschäftigt, nichts gekauft. Nochmal klicken."
   notify()
 end)
 ns.On("COMMODITY_PRICE_UNAVAILABLE", function()
-  if B.state ~= "quote" then return end
-  if B.plan then Signal(B.id, "fail", B.plan.qty, B.plan.total) end
-  B.state, B.msg, B.plan = "idle", "Angebot weg.", nil
+  if B.state ~= "quote" and B.state ~= "requote" then return end
+  if B.plan then Signal(B.id, "fail", B.plan.qty, B.plan.total, "Angebot weg") end
+  B.state, B.msg, B.plan = "idle", "Angebot weg, suche neu.", nil
+  local e, kind = B.entry, B.kind
+  Again(0.8, e, kind)
   notify()
 end)
+-- a purchase that went through. done: for the gold check of the others (Settled)
+local done = {}
+local function Bought(w)
+  ns.RecordBuy(w.id, w.qty, w.cost, w.kind)
+  Signal(w.id, "ok", w.qty, w.cost)
+  if #done > 20 then table.remove(done, 1) end
+  done[#done + 1] = { t = GetTime(), cost = w.cost or 0, money = w.money }
+end
+-- a purchase out of the open ones, wherever it stands; false: answered already
+local function Out(w)
+  if waiting == w then waiting = nil return true end
+  if w.auctionID and waitMore[w.auctionID] == w then waitMore[w.auctionID] = nil return true end
+  for i, x in ipairs(waitCom) do if x == w then table.remove(waitCom, i) return true end end
+  return false
+end
+-- the stacked purchase an answer belongs to (it names none): refused: the one with an error, else the oldest; bought: the
+-- one whose price just left the purse, else the oldest one still in its answer time (one older is probably lost), else
+-- the oldest one younger than 10 s
+local function TakeCom(failed)
+  local open, pick = {}, nil
+  for _, w in ipairs(waitCom) do open[#open + 1] = w end
+  if waiting and waiting.commodity then open[#open + 1] = waiting end
+  if #open == 0 then return nil end
+  local now = ns.Num(ns.Call(GetMoney))
+  for _, w in ipairs(#open > 1 and open or {}) do
+    if not pick and (failed and w.errAt or not failed and w.money and now and math.abs(w.money - now - (w.cost or 0)) <= 1) then pick = w end
+  end
+  for _, sec in ipairs({ ns.ANSWER_SEC, 10 }) do
+    for _, w in ipairs(open) do if not pick and GetTime() - (w.t or 0) < sec then pick = w end end
+  end
+  pick = pick or open[1]
+  local cur = pick == waiting
+  Out(pick)
+  return pick, cur
+end
 ns.On("AUCTION_HOUSE_PURCHASE_COMPLETED", function(_, auctionID)
   local older = ns.Num(auctionID) and waitMore[ns.Num(auctionID)]
   if older then
     waitMore[ns.Num(auctionID)] = nil
-    ns.RecordBuy(older.id, older.qty, older.cost, older.kind)
-    Signal(older.id, "ok", older.qty, older.cost)
+    Bought(older)
     notify()
     return
   end
   if waiting and not waiting.commodity and (ns.Num(auctionID) == nil or ns.Num(auctionID) == waiting.auctionID) then
-    ns.RecordBuy(waiting.id, waiting.qty, waiting.cost, waiting.kind)
-    Signal(waiting.id, "ok", waiting.qty, waiting.cost)
+    Bought(waiting)
     B.msg, waiting = "Gekauft: " .. ns.Money(waiting.cost), nil
     notify()
   end
 end)
 ns.On("COMMODITY_PURCHASE_SUCCEEDED", function()
-  if waiting and waiting.commodity then
-    ns.RecordBuy(waiting.id, waiting.qty, waiting.cost, waiting.kind)
-    Signal(waiting.id, "ok", waiting.qty, waiting.cost)
-    B.msg, waiting = ("Gekauft: %d für %s"):format(waiting.qty, ns.Money(waiting.cost)), nil
-    notify()
-  end
+  local w, cur = TakeCom(false)
+  if not w then return end
+  Bought(w)
+  if cur then B.msg = ("Gekauft: %d für %s"):format(w.qty, ns.Money(w.cost)) end
+  notify()
 end)
 ns.On("COMMODITY_PURCHASE_FAILED", function()
-  if waiting and waiting.commodity then Failed(waiting) Signal(waiting.id, "fail", waiting.qty, waiting.cost) waiting, B.msg = nil, "Kauf fehlgeschlagen." notify() end
+  -- one sent and not answered yet: the refusal is its answer; else the one whose price is being asked
+  -- (while a price is asked an older one counts only in its answer time or after an error)
+  local fresh = false
+  local function Due(w) return w.commodity and (w.errAt or GetTime() - (w.t or 0) < ns.ANSWER_SEC) end
+  for _, w in ipairs(waitCom) do fresh = fresh or Due(w) end
+  fresh = fresh or waiting and Due(waiting)
+  if not fresh and (B.state == "quote" or B.state == "requote") and B.plan then
+    DropQuote()
+    Signal(B.id, "fail", B.plan.qty, B.plan.total, "vom Auktionshaus abgelehnt")
+    B.state, B.msg, B.plan = "idle", "Vom Auktionshaus abgelehnt, suche neu.", nil
+    Again(0.8, B.entry, B.kind)
+    notify()
+    return
+  end
+  local w, cur = TakeCom(true)
+  if not w then return end
+  Failed(w)
+  Signal(w.id, "fail", w.qty, w.cost)
+  if cur then B.msg = "Kauf fehlgeschlagen." end
+  notify()
 end)
 -- (Daniel 16.11.2026, Bild: "Kauf fehlgeschlagen: 1x Bright Sphere, nichts abgebucht", darunter "You won an auction for
 -- Bright Sphere": "ich habs aber gekauft") an AH error while a purchase waits is not its answer: the new search sent 0.6 s
 -- after the click can raise one too, and the purchase still went through. The error only marks it; 3 s later it counts as
 -- failed unless the purchase was answered meanwhile or the gold went down by its price (then it was bought).
-ns.BUY_ERR_SEC = 3
+-- (25.12.2026) 5 s: other addons saw the purchase go through 2 to 3 s after "Internal auction error"
+ns.BUY_ERR_SEC = 5
 local function Settled(w)
   local now = ns.Num(ns.Call(GetMoney))
-  if w.money and now and w.money - now >= (w.cost or 0) - 1 then
-    ns.RecordBuy(w.id, w.qty, w.cost, w.kind)
-    Signal(w.id, "ok", w.qty, w.cost)
+  -- what the purchases booked meanwhile took is not this one's gold (an older one whose gold had left before this was sent
+  -- does not count)
+  local others = 0
+  for _, d in ipairs(done) do
+    if d.t >= (w.t or 0) and not (d.money and w.money and d.money - w.money >= d.cost - 1 and d.cost > 0) then others = others + d.cost end
+  end
+  if w.money and now and w.money - now - others >= (w.cost or 0) - 1 then
+    Bought(w)
     B.msg = "Gekauft: " .. ns.Money(w.cost or 0)
   else
     Failed(w)
@@ -940,18 +1234,26 @@ local function Settled(w)
   notify()
 end
 ns.On("AUCTION_HOUSE_SHOW_ERROR", function(_, err)
-  local w = waiting
-  if not w then return end
+  local w
+  for _, x in ipairs(waitCom) do if not w and not x.errAt and GetTime() - (x.t or 0) < 10 then w = x end end
+  w = w or waiting
+  if not w then
+    -- while the price is asked: refused, unless the price comes all the same
+    if B.state == "quote" and B.plan then
+      ns.Fact("ahError", tostring(err) .. " bei der Preisanfrage")
+      local tok, p = B.quoteTok, B.plan
+      ns.After(3, function() QuoteLost(tok, p, "Vom Auktionshaus abgelehnt, nichts gekauft. Suche neu.", "vom Auktionshaus abgelehnt") end)
+    end
+    return
+  end
   ns.Fact("ahError", tostring(err) .. " beim Warten auf einen Kauf")
   if w.errAt then return end
   w.errAt = GetTime()
   ns.After(ns.BUY_ERR_SEC, function()
-    if waiting ~= w then return end -- answered meanwhile
-    waiting = nil
-    Settled(w)
+    if Out(w) then Settled(w) end -- else answered meanwhile
   end)
 end)
-ns.On("AUCTION_HOUSE_CLOSED", function() B.state, B.plan, B.entry, waiting = "idle", nil, nil, nil waitMore = {} ns.boughtSum = {} end)
+ns.On("AUCTION_HOUSE_CLOSED", function() DropQuote() B.state, B.plan, B.entry, waiting = "idle", nil, nil, nil waitMore, waitCom = {}, {} ns.boughtSum = {} end)
 
 -- the browse answer: the variants of the chosen item (same item ID), each with its cheapest price
 local function OnBrowse()
@@ -963,6 +1265,8 @@ local function OnBrowse()
     local k = type(r) == "table" and r.itemKey
     if type(k) == "table" and ns.Num(k.itemID) == B.id then keys[#keys + 1] = { key = k, min = ns.Num(r.minPrice) or 0, qty = ns.Num(r.totalQuantity) } end
   end
+  -- the answer to another search (the page Kaufen, Blizzard's window): the own one comes, or the second try settles it
+  if not keys[1] and #list > 0 and not B.retried and not ById(B.kind) and B.kind ~= "post" then return end
   table.sort(keys, function(a, b) return a.min < b.min end)
   -- (Durchsicht 15.11.2026) the browse row's minPrice is not kept as the fresh price any more: it can be a bid without a
   -- buyout, one's own offer, or another variant of the ID. The detail search writes it (KeepBook, PlanItem, PlanPost).
@@ -1001,6 +1305,14 @@ local function OnBrowse()
       B.state = "ready"
       ns.PlanPost(nil)
     end
+    notify()
+    return
+  end
+  -- (Daniel 25.12.2026: "manchmal will ich ein endprodukt direkt über die einkaufsliste kaufen, da kommt manchmal eine
+  -- fehlermeldung bzw er kauft einfach nicht") what the list names is always looked at in detail: over its limit the bar
+  -- offers "Trotzdem kaufen", and an item the list by name does not hold is searched by its ID
+  if ById(B.kind) then
+    if keys[1] then Detail(keys[1].key) else DetailById() end
     notify()
     return
   end

@@ -145,7 +145,8 @@ local function RightItems(p, e)
     for _, o in ipairs(B.offers or {}) do
       -- (Daniel 19.11.2026: "Wenn ich da in der Liste raufklicke ... dass genau der Preis dann bei meinen übernommen wird")
       out[#out + 1] = Trow(M(o[1]), { count = tostring(o[2]) }, o[3] and "eigenes Angebot" or nil,
-        { markColor = o[3] and C.green or nil, unit = o[1], clickable = true })
+        { markColor = o[3] and C.green or nil, unit = o[1], clickable = true, active = (B.plan and B.plan.post and B.plan.unit == o[1]) or nil,
+          tipLines = { "Klick: diesen Preis übernehmen." } })
     end
     if not ns.ScanState.open then return out, "Am Auktionshaus stehen hier die Angebote." end
     return out, B.offers and "Keine Angebote im AH." or "Klick auf den Gegenstand sucht die Angebote."
@@ -244,10 +245,10 @@ function ns.SellPage(parent, UI)
   -- a click on an offer takes its price per piece into the price box (the plan keeps its object, so the box is set here)
   function p.PickOffer(it)
     if not (it and it.unit and p.view == "cur") then return end
-    local plan = B.plan
-    if not (plan and plan.post) then return end
+    if not (B.kind == "post" and B.entry) then return end
     p.price:SetValue(it.unit)
     ns.PostAdjust(nil, it.unit)
+    ns.Refresh()
   end
   p.offers = UI.Table(p, { onClick = function(it) p.PickOffer(it) end })
 
@@ -288,7 +289,7 @@ function ns.SellPage(parent, UI)
       self.price:SetValue(plan and plan.unit or (e and e.unit) or nil)
     end
     self.dur:Update(ns.PostDurIndex())
-    local ready = plan and B.state == "ready"
+    local ready = plan and B.state == "ready" and not plan.blocked
     self.go:SetText(ready and ("Einstellen: %d zu %s"):format(plan.qty, M(plan.unit)) or "Einstellen")
     if self.go.SetDisabled then self.go:SetDisabled(not ready) end
     if self.max.SetDisabled then self.max:SetDisabled(not plan) end

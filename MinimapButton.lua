@@ -10,9 +10,10 @@ local function Window(where) return function() if ns.ToggleWindow then Try(ns.To
 local function Lines()
   local out = {}
   local L = ns.lists
+  local function count(list) local n = 0 for _, e in ipairs(list or {}) do if not e.gone then n = n + 1 end end return tostring(n) end
   if L and L.t then
-    out[#out + 1] = { "Unter Händlerpreis", tostring(#(L.vendor or {})) }
-    out[#out + 1] = { "Zum Entzaubern im AH", tostring(#(L.de or {})) }
+    out[#out + 1] = { "Unter Händlerpreis", count(L.vendor) }
+    out[#out + 1] = { "Zum Entzaubern im AH", count(L.de) }
   end
   return out
 end

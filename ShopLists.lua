@@ -288,7 +288,7 @@ function SL.ParseLine(line)
   line = tostring(line or "")
   local link = tonumber(line:match("|Hitem:(%d+)"))
   line = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("\t", " ")
-  line = Trim(line)
+  line = Trim((line:gsub("×", "x"))) -- (25.12.2026) the lists write "15× Name" themselves
   if line == "" or line:find("^%-%-") or line:find("^//") then return nil end
   local p = { n = 1 }
   local low = line:lower()

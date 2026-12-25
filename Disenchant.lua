@@ -516,6 +516,9 @@ end
 -- cannot go to the AH: it is not kept for it.
 function DE.BagList()
   local out, kept, vend = {}, 0, 0
+  -- (25.12.2026) above the own Enchanting skill: last, else the button stood on a piece that cannot be disenchanted and the
+  -- others were never reached
+  local my = ns.Crafts and ns.Crafts.MySkill(333)
   for bag = 0, ns.LASTBAG do
     local slots = ns.Num(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0
     for slot = 1, slots do
@@ -530,12 +533,13 @@ function DE.BagList()
           local sell = ns.Prices.Sell(id) or 0
           if not forced and v and sell > v then vend = vend + 1
           elseif not info.isBound and DE.KeepForAH(id, g, v, info.hyperlink) then kept = kept + 1
-          else out[#out + 1] = { bag = bag, slot = slot, id = id, group = g, value = v, quality = q } end
+          else out[#out + 1] = { bag = bag, slot = slot, id = id, group = g, value = v, quality = q, link = info.hyperlink,
+            tooHigh = my and DE.Skill(g) and my < DE.Skill(g) or nil } end
         end
       end
     end
   end
-  table.sort(out, function(a, b) if (a.value or 0) ~= (b.value or 0) then return (a.value or 0) > (b.value or 0) end
+  table.sort(out, function(a, b) if (a.tooHigh or false) ~= (b.tooHigh or false) then return not a.tooHigh end if (a.value or 0) ~= (b.value or 0) then return (a.value or 0) > (b.value or 0) end
     if a.bag ~= b.bag then return a.bag < b.bag end return a.slot < b.slot end)
   return out, kept, vend
 end
@@ -564,11 +568,23 @@ function DE.Button(parent)
   btn = btn or Kit.SecureButton("ProfitdonDEButton", parent, { width = 200, height = 24 })
   btn:SetAttribute("type", "macro")
   -- (own button: PreClick is the button's own script, not a hook) the item about to be disenchanted, for the measurement
-  btn:SetScript("PreClick", function(self) if self.next then DE.Expect(self.next.id, self.next.group) end end)
+  -- (25.12.2026) the macro names a bag slot: another piece there meanwhile (gear swapped, bags sorted) would be the one
+  -- disenchanted. Then this click does nothing and the button looks again.
+  btn:SetScript("PreClick", function(self)
+    local n = self.next
+    if not n then return end
+    local i = ns.Call(C_Container.GetContainerItemInfo, n.bag, n.slot)
+    if type(i) == "table" and ns.Num(i.itemID) == n.id and (not n.link or not i.hyperlink or i.hyperlink == n.link) then DE.Expect(n.id, n.group) return end
+    if ns.Call(InCombatLockdown) then return end
+    self:SetAttribute("macrotext", "")
+    self.next = nil
+    ns.After(0.2, DE.UpdateButton)
+  end)
   btn:SetScript("OnEnter", function(self)
     local n = self.next
     if not n then Kit.Tooltip(self, "Entzaubern", { "Nichts zu entzaubern in den Taschen." }) return end
     local lines = DE.TipLines(n.group, nil, n.id)
+    if n.tooHigh then lines[#lines + 1] = ("Braucht etwa Verzauberkunst %d."):format(DE.Skill(n.group)) end
     table.insert(lines, 1, ("Nächstes: %s (Tasche %d, Platz %d)"):format(ns.ItemInfo(n.id) or ("Item " .. n.id), n.bag, n.slot))
     Kit.Tooltip(self, "Entzaubern", lines, "Ein Klick entzaubert ein Stück (Blizzard-Regel).")
   end)
@@ -584,6 +600,7 @@ function DE.UpdateButton()
   local list, kept, vend = DE.BagList()
   local n = list[1]
   btn.next = n
+  btn:SetAttribute("type", "macro") -- (built in a fight it could not be set)
   if n then
     btn:SetAttribute("macrotext", ("/cast %s\n/use %d %d"):format(SpellName(), n.bag, n.slot))
     btn:SetLabel(("Entzaubern: %s (%d)"):format(ns.ItemInfo(n.id) or ("Item " .. n.id), #list))

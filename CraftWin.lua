@@ -138,6 +138,10 @@ local function DescribeRaw(row)
     end
     return want and ("Mats für %d"):format(n)
   end
+  -- (25.12.2026) a recipe on its cooldown (Arcanite Bar): when it is ready, instead of the mats
+  if row.cdLeft then
+    return row.step and ("%d× %s"):format(row.crafts, name) or name, "Abklingzeit: bereit in " .. Cr.Left(row.cdLeft), "yellow", btn, true
+  end
   if row.step then
     if (row.n or 0) <= 0 and (row.mats or 0) > 0 and row.roomFree then
       return ("%d× %s"):format(row.crafts, name), "Taschen voll: 2 Plätze frei machen", "red", btn, true
@@ -767,7 +771,7 @@ function ns.CraftWinLive()
   local hit = false
   for _, it in ipairs(panel.items) do
     local row = it.row or it
-    if row.final and row.r and not row.noRoom then
+    if row.final and row.r and not row.noRoom and not Cr.HasCooldown(row.r.spell) then
       local m = Cr.MatsNow(row.r)
       local n = math.min(row.runs or 0, m, row.roomN or math.huge)
       if n ~= row.n then row.n, row.mats, hit = n, m, true end

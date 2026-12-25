@@ -475,6 +475,7 @@ function ns.AHUnpick()
   A.sel = nil
   local B = ns.BuyState
   if B and B.kind == "ah" then
+    ns.DropQuote()
     B.entry, B.plan, B.ladder, B.itemOffers, B.maxQty, B.msg, B.armed = nil, nil, nil, nil, nil, nil, nil
     B.ownOffers = nil
     B.state = "idle"
@@ -494,7 +495,7 @@ function ns.AHSearch()
   if not ns.ScanState.open then A.msg = "Dafür das Auktionshaus öffnen." return false end
   if not ns.AH.SendBrowseQuery then A.msg = "Suche geht in diesem Client nicht." return false end
   local ready = ns.AH.IsThrottledMessageSystemReady
-  if ready and ns.Call(ready) == false then
+  if (ready and ns.Call(ready) == false) or ns.ComWaiting() then
     A.msg = "Das Auktionshaus ist noch beschäftigt, Suche gleich..."
     if not A.retry then
       A.retry = true
@@ -577,7 +578,8 @@ end
 
 function ns.AHMore()
   if A.state ~= "done" or A.full or not ns.AH.RequestMoreBrowseResults then return end
-  ns.browseOwner = "page"
+  -- (25.12.2026) another list searched since: "Mehr" continued that search under this one's name
+  if ns.browseOwner ~= "page" then ns.AHSearch() return end
   ns.Call(ns.AH.RequestMoreBrowseResults)
 end
 
@@ -1099,6 +1101,9 @@ function ns.AHPage(parent, UI)
     watch:SetScript("OnEvent", function()
       local B = ns.BuyState
       if not (p:IsVisible() and B and B.kind == "ah" and B.entry) then return end
+      -- (25.12.2026: "er kauft einfach nicht") a purchase on its way stays: a click into the world (turning the camera)
+      -- before the game had confirmed the price dropped it without a word
+      if B.state == "quote" or B.state == "requote" then return end
       for _, f in ipairs({ p.results, p.tiers, p.buy }) do
         if f and f:IsVisible() and f.IsMouseOver and f:IsMouseOver() then return end
       end
@@ -1162,7 +1167,8 @@ function ns.AHPage(parent, UI)
     self.tiers:SetShown(e and true or false)
     -- (21.11.2026 Fehler nach Kauf) "e and f()" keeps only the first return value, so hex was nil
     local st, stext, hex
-    if e then st, stext, hex = ns.BuySignal(e.id) end
+    -- (25.12.2026) what the next click does goes before the last purchase
+    if e and B.state ~= "requote" and not B.armed then st, stext, hex = ns.BuySignal(e.id) end
     self.msg:SetText(st and hex and ("|c%s%s|r"):format(hex, stext or "") or (e and B.msg) or "")
     -- (Daniel 20.11.2026: "das runterzählen lassen, wenn man einen gekauft hat") also while the cursor is still in the
     -- box: typing keeps qtyFor in step (onChange), so only another item or a purchase gets here
@@ -1170,7 +1176,7 @@ function ns.AHPage(parent, UI)
       self.qtyFor = e and e.want
       self.qty:SetValue(e and e.want and e.want > 0 and e.want or nil)
     end
-    local ready = plan and B.state == "ready" and not plan.post
+    local ready = plan and (B.state == "ready" or B.state == "requote") and not plan.post
     local spend = plan and (plan.total or plan.price)
     local single = ready and not plan.commodity and (B.want or 1) > 1
     self.go2:SetText(single and ("Kaufen: 1 von %d für %s"):format(B.want, M(spend))

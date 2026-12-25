@@ -58,6 +58,7 @@ local function Learn()
             old[8] = time()
           else
             ns.db.buy[id] = { price, stack, lim, name, map, x, y, time(), barter }
+            if not old or old[1] ~= price or old[2] ~= stack or old[3] ~= lim then ns.Touch() end -- the kept lists count with it
           end
         end
       end
@@ -129,7 +130,7 @@ local function MatsPlan()
       need[e.id] = (need[e.id] or 0) + e.need
       if e.fixed then fixed[e.id] = (fixed[e.id] or 0) + e.need end
       -- the recipes the purchase is for: jobs of the Herstellfenster
-      if e.forSpell then jobs[#jobs + 1] = { e.forSpell, e.forRuns } end
+      if e.forSpell then jobs[#jobs + 1] = { e.forSpell, e.forRuns, e.id } end
     end
   end
   MatsJobs = jobs
@@ -855,7 +856,7 @@ function MatsClick(only)
     local v, Cr = ns.Crafts.sel, ns.Crafts
     -- (16.11.2026) a job there already: this purchase only filled up what its open crafts lacked
     for _, j in ipairs(jobsNow) do
-      if Cr.JobAdd and not (Cr.JobLeft and Cr.JobLeft(j[1])) then Cr.JobAdd(j[1], j[2], v and v.r.spell == j[1] and v.mode or nil) end
+      if (not only or only[j[3]]) and Cr.JobAdd and not (Cr.JobLeft and Cr.JobLeft(j[1])) then Cr.JobAdd(j[1], j[2], v and v.r.spell == j[1] and v.mode or nil) end
     end
   end
   if done >= MAX_PER_CLICK then ns.After(ROUND_SEC, Next) else Settled() end

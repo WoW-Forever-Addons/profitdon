@@ -102,7 +102,7 @@ local function CheckRefused()
   tried = {}
   for _, t in ipairs(list) do
     local now = ns.Call(C_Container.GetContainerItemInfo, t.bag, t.slot)
-    if type(now) == "table" and now.itemID == t.id and (now.stackCount or 1) == t.count and not P.Refused(t.id) then
+    if type(now) == "table" and now.itemID == t.id and not now.isLocked and (now.stackCount or 1) == t.count and not P.Refused(t.id) then
       if type(ns.db.noVendor) ~= "table" then ns.db.noVendor = {} end
       ns.db.noVendor[t.id] = time()
       local name = ns.ItemInfo(t.id) or ("Item " .. t.id)

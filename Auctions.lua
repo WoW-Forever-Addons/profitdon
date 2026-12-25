@@ -32,6 +32,7 @@ function A.FromInfo(o)
   local left = ns.Num(o.timeLeftSeconds) or BAND[ns.Num(o.timeLeft) or -1]
   return { auc = ns.Num(o.auctionID), id = id, link = type(o.itemLink) == "string" and o.itemLink or nil,
     qty = math.max(1, ns.Num(o.quantity) or 1), unit = ns.Num(o.buyoutAmount), bid = ns.Num(o.bidAmount), left = left,
+    suffix = (ns.Num(o.itemKey.itemSuffix) or 0) ~= 0 or nil,
     sold = (ns.Num(o.status) or 0) ~= 0 or nil }
 end
 
@@ -95,6 +96,8 @@ end
 -- "under": an offer of others is cheaper; "same": as cheap; nil: the own one is the cheapest or nothing known
 function A.State(e)
   if e.sold or not e.unit then return nil end
+  -- (25.12.2026) "of the X": the known price is the cheapest of any suffix, another piece
+  if e.suffix then return nil end
   local o = A.Other(e.id)
   if not o then return nil end
   if o < e.unit then return "under", o end
@@ -118,8 +121,10 @@ function A.CancelClick(e)
     return false
   end
   A.armed = nil
+  local cost = A.Cost(e)
   local ok = pcall(ns.AH.CancelAuction, e.auc)
   if not ok then ns.Print("Abbrechen ging nicht.") return false end
+  if cost and cost > 0 and ns.Ledger then ns.Ledger.Expect("fee", -cost, 1) end
   A.cancelled = e.auc
   return true
 end

@@ -129,7 +129,7 @@ function RL.Rows(days)
   local out, by = {}, {}
   local today = Day()
   for d, day in pairs(ns.db and type(ns.db.rlog) == "table" and ns.db.rlog or {}) do
-    if type(day) == "table" and (not days or today - d <= days) then
+    if type(day) == "table" and (not days or today - d < math.max(1, days)) then
       for id, r in pairs(day) do
         local e = by[id]
         if not e then e = { id = id, casts = 0, units = 0, cost = 0, sold = 0, rev = 0, cogs = 0 } by[id] = e out[#out + 1] = e end

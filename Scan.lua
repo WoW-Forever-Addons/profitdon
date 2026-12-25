@@ -391,6 +391,7 @@ function ns.DELive(e)
   local v = g and DE.Value(g)
   if not v then return e end
   local fresh = ns.FreshLow and ns.FreshLow(e.id)
+  if fresh and ns.fresh[e.id] and ns.fresh[e.id].t < (ns.lists.t or 0) then fresh = nil end -- older than these rows (a partial scan)
   -- the scan's offers stay kept (scanPrices): the row is worked out from them each time, nothing is lost
   e.scanPrices = e.scanPrices or e.prices
   local keep, cost, profit = {}, 0, 0
@@ -403,7 +404,10 @@ function ns.DELive(e)
   e.n, e.count, e.cost, e.profit = #keep, #keep, cost, profit
   e.best = keep[1]
   e.skill = DE.Skill(g)
-  if not keep[1] then e.gone = true end
+  -- sold out by a search: until a later one finds offers again
+  local out = tonumber(e.soldOut)
+  if out and keep[1] and ns.fresh[e.id] and ns.fresh[e.id].t > out then e.soldOut, out = nil, nil end
+  e.gone = out and true or not keep[1] or nil
   return e
 end
 
@@ -449,7 +453,8 @@ end
 local rerun
 function ns.ComputeLater(done)
   if not raw then if done then done() end return end
-  if job then rerun = done or rerun or true return end
+  -- (25.12.2026) while a scan waits or reads, the half-read rows were worked out and kept as the whole scan (prices gone)
+  if job or S.phase == "waiting" or S.phase == "reading" then rerun = done or rerun or true return end
   StartJob("compute", function() StepTo("again") ns.Compute() end, function()
     if done then done() end
     if rerun then local r = rerun rerun = nil ns.ComputeLater(type(r) == "function" and r or nil) end
@@ -476,6 +481,7 @@ end
 
 local function fail(msg)
   driver:SetScript("OnUpdate", nil)
+  raw, rerun = nil, nil -- (a scan given up is no scan: an option changed later replaced the good lists with its rest)
   ns.Fact("scanFail", msg)
   if (S.done or 0) == 0 then SetLastScan(S.prevScan) end
   S.phase, S.msg = "failed", msg
@@ -513,7 +519,10 @@ local function LateCheck()
   local n, sum, max, mark = 0, 0, 0, Now()
   local function lap() local t = Now() sum, max, mark = sum + (t - mark), math.max(max, t - mark), t end
   local j
-  StartJob("late", function() n = ns.ComputeItems(ids) end, function() note(n, sum, max) end, nil, false)
+  StartJob("late", function() n = ns.ComputeItems(ids) end, function()
+    note(n, sum, max)
+    if rerun then local r = rerun rerun = nil ns.ComputeLater(type(r) == "function" and r or nil) end
+  end, nil, false)
   j = job
   local resume = coroutine.resume
   -- measure every slice of this job: the runner knows only the scan's steps
@@ -555,7 +564,7 @@ local function Finished()
   ns.Fact("scan", ("%d Auktionen, %.1f s, %s%s%s"):format(raw.n, GetTime() - (S.startT or GetTime()), S.passive and "mitgelesen" or "eigener Scan",
     (S.evt and "" or ", ohne Ereignis") .. (raw.partial and (", Teilscan (voll %d)"):format(raw.partial) or ""), S.grew and (", beim Lesen %d mal gewachsen"):format(S.grew) or ""))
   ns.Fact("scanTimes", ns.ScanTimes())
-  if rerun then rerun = nil ns.ComputeLater(notify)
+  if rerun then local r = rerun rerun = nil ns.ComputeLater(type(r) == "function" and r or notify)
   elseif raw.lateSeen then for id in pairs(raw.pend) do Late(id) end end -- item info came while the lists were worked out
   notify()
 end
@@ -667,7 +676,6 @@ local function onUpdate(_, dt)
       S.phase, S.msg = "finishing", "Werte aus..."
       if T then T.readS, T.finT0 = GetTime() - (T.readT0 or GetTime()), GetTime() end
       if job then job = nil jobber:SetScript("OnUpdate", nil) end -- an older recompute: the new scan replaces it
-      rerun = nil
       StartJob("scan", Finish, function()
         driver:SetScript("OnUpdate", nil)
         Finished()
@@ -744,7 +752,7 @@ ns.OnInit(function()
   local k = ns.db.lastLists
   if type(k) == "table" and k.t and time() - k.t < 2 * 3600 and k.key == ns.Prices.StoreKey() then
     ns.lists = { vendor = k.vendor or {}, de = k.de or {}, pending = 0, key = k.key, t = k.t, n = k.n, restored = true, partial = k.partial, partialT = k.partialT }
-    for _, l in pairs({ ns.lists.vendor, ns.lists.de }) do for _, e in ipairs(l) do e.gone = nil end end
+    for _, l in pairs({ ns.lists.vendor, ns.lists.de }) do for _, e in ipairs(l) do e.gone, e.soldOut = nil, nil end end
   end
 end)
 

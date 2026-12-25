@@ -14,7 +14,11 @@ LibStub("DonCore-1.0"):Get("Settings", 1):Attach(addonName, ns)
 -- Only for WoW Forever (Interface 16001, C_AuctionHouse). German texts, Daniel's own addon, never published.
 ---------------------------------------------------------------------------
 ns.NAME = "|cff4fd16bProfit|rdon"
-ns.VERSION = "0.1.0"
+do -- the toc's version (/profit diag said 0.1.0 for good)
+  local get = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+  local ok, v = pcall(function() return get(ADDON, "Version") end)
+  ns.VERSION = ok and type(v) == "string" and v or "?"
+end
 
 local DEFAULTS = {
   minProfit = 10,          -- copper: a deal below this is not listed (Yeny: "auch kleine ROI mitnehmen")

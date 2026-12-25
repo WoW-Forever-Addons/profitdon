@@ -311,8 +311,16 @@ function ns.PostAdjust(qty, unit)
   local B = ns.BuyState
   if qty ~= nil then B.postQty = math.max(1, math.floor(tonumber(qty) or 1)) end
   if unit ~= nil then B.postUnit = math.max(1, math.floor(tonumber(unit) or 1)) end
+  B.armed = nil -- (25.12.2026) the second click confirms the numbers it was asked for, not changed ones
   local p = B.plan
-  if not (p and p.post) then return end
+  if not (p and p.post) then
+    -- no price known at all: the first one picked or typed makes the plan
+    if B.kind == "post" and B.entry and B.postUnit and B.state == "ready" then
+      ns.PlanPost(B.isCommodity)
+      if ns.Refresh then ns.Refresh() end
+    end
+    return
+  end
   if B.postQty then p.qty = math.min(B.postQty, p.have) end
   if B.postUnit then p.unit = B.postUnit end
   Recalc(p, B.entry)
@@ -320,7 +328,14 @@ function ns.PostAdjust(qty, unit)
   -- under the vendor after the cut: a second click before it goes in
   if ns.Deals.AfterCut(p.unit, ns.Prices.Cut()) <= sell then
     p.confirm = ("Preis %s: der Händler zahlt mehr (%s)."):format(ns.Money(p.unit), ns.Money(sell))
+  elseif B.postUnit then p.confirm = nil -- a price of the player's own needs no word about the scan's
   elseif p.confirm and p.confirm:find("Händler zahlt mehr", 1, true) then p.confirm = p.noLive end
+  -- (Daniel 25.12.2026) a price picked from the offers or typed: it stands, the line says it beside the cheapest offer
+  if B.postUnit then
+    p.blocked = nil
+    B.msg = ("Dein Preis %s je Stück%s."):format(ns.Money(p.unit), p.lowest and p.lowest ~= p.unit and (", billigstes Angebot " .. ns.Money(p.lowest)) or "")
+      .. (p.confirm and (" Der Händler zahlt mehr (" .. ns.Money(sell) .. ").") or "")
+  end
   if ns.Refresh then ns.Refresh() end
 end
 
@@ -337,6 +352,17 @@ function ns.PostPortion(id, have)
 end
 
 -- after the search: the plan with the price of the cheapest offer now
+-- what of an item can be posted: a soulbound or locked copy beside it counted along (one bound, one not: "2 einstellen")
+local function Postable(id)
+  local n = 0
+  for bag = 0, ns.LASTBAG do
+    for slot = 1, ns.Num(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0 do
+      local i = ns.Call(C_Container.GetContainerItemInfo, bag, slot)
+      if type(i) == "table" and ns.Num(i.itemID) == id and not i.isBound and not i.isLocked then n = n + (ns.Num(i.stackCount) or 1) end
+    end
+  end
+  return n
+end
 function ns.PlanPost(commodity)
   local B = ns.BuyState
   local e = B.entry
@@ -348,14 +374,14 @@ function ns.PlanPost(commodity)
     ns.SellDirty()
     e.unit = lowest
   end
-  local unit = lowest or e.unit
+  local unit = lowest or e.unit or B.postUnit
   B.plan = nil
   if not unit then B.msg = "Kein Angebot und kein Scanpreis: Preis unbekannt." return end
   local cut = ns.Prices.Cut()
-  if ns.Deals.AfterCut(unit, cut) <= (e.sell or 0) then
-    B.msg = ("Billigstes Angebot %s: der Händler zahlt mehr (%s)."):format(ns.Money(unit), ns.Money(e.sell or 0))
-    return
-  end
+  -- (Daniel 25.12.2026: "manchmal sind da nämlich tiefe fakepreise, zu denen ich dann automatisch reinstellen würde") the
+  -- cheapest offer under the vendor price gave no plan at all, so a click on a real offer on the right did nothing. The
+  -- plan stands now, but nothing goes in at that price by itself (blocked) until an offer is clicked or a price typed.
+  local low = ns.Deals.AfterCut(unit, cut) <= (e.sell or 0)
   local loc = Location(e.bag, e.slot)
   if not loc then B.msg = "Kein Platz in der Tasche gefunden." return end
   -- no other offer at all (the browse found nothing): the game says whether it is a commodity
@@ -363,7 +389,8 @@ function ns.PlanPost(commodity)
     local status = ns.Call(ns.AH.GetItemCommodityStatus, loc)
     commodity = status == ((Enum and Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Commodity) or 2)
   end
-  local have = e.gear and 1 or ns.BagCount(e.id) -- gear: just this piece (other pieces of the ID may have another suffix)
+  local have = e.gear and 1 or Postable(e.id) -- gear: just this piece (other pieces of the ID may have another suffix)
+  if have <= 0 then B.msg = "Der Stapel ist gerade gesperrt, gleich nochmal anklicken." return end
   local dur = ns.PostDurIndex()
   local qty, portion = ns.PostPortion(e.id, math.max(1, have))
   local p = { post = true, commodity = commodity, loc = loc, id = e.id, qty = qty, unit = unit, dur = dur, have = have, portion = portion,
@@ -376,9 +403,27 @@ function ns.PlanPost(commodity)
   if not lowest then p.confirm = ("Kein Live-Angebot, Preis aus dem letzten Scan (%s je Stück)."):format(ns.Money(unit)) end
   p.noLive = p.confirm
   p.lowest = lowest
+  p.blocked = low or nil
+  -- far under what it usually costs: a second click before it goes in at that price (gear: the history knows no variants)
+  local med, days
+  if lowest and not low and not e.gear and ns.History and ns.History.Median then med, days = ns.History.Median(e.id) end
+  local fake = med and (days or 0) >= 3 and lowest * 2 < med
+  if fake then
+    p.confirm = ("Nur %s je Stück, üblich sind %s."):format(ns.Money(unit), ns.Money(med))
+    p.noLive = p.confirm
+  end
   B.plan = p
   Recalc(p, e)
   if B.postQty or B.postUnit then ns.PostAdjust() end
+  if B.postUnit then return end -- PostAdjust said it
+  if low then
+    B.msg = ("Billigstes Angebot %s: der Händler zahlt mehr (%s). Rechts ein Angebot anklicken oder einen Preis eintippen."):format(ns.Money(unit), ns.Money(e.sell or 0))
+    return
+  end
+  if fake then
+    B.msg = ("Billigstes Angebot %s, üblich sind %s: vielleicht ein Lockpreis. Rechts ein anderes Angebot anklicken übernimmt dessen Preis."):format(ns.Money(unit), ns.Money(med))
+    return
+  end
   B.msg = lowest and ("Billigstes Angebot jetzt %s je Stück: genau dazu einstellen."):format(ns.Money(unit))
     or (e.gear and ("Kein Angebot dieser Variante: Preis aus dem letzten Scan, Mittel aller Varianten (%s)."):format(ns.Money(unit)))
     or ("Kein anderes Angebot: Preis aus dem letzten Scan (%s)."):format(ns.Money(unit))
@@ -434,4 +479,8 @@ ns.On("AUCTION_HOUSE_AUCTION_CREATED", function()
   ns.Print(("Eingestellt: %d× %s zu je %s (%d h)"):format(sent.qty, ns.ItemInfo(sent.id) or sent.id, ns.Money(sent.unit), sent.hours or 24))
   sent = nil
 end)
-ns.On("AUCTION_HOUSE_POST_ERROR", function() if sent then ns.Print("Einstellen fehlgeschlagen.") sent = nil end end)
+ns.On("AUCTION_HOUSE_POST_ERROR", function() if sent then
+  -- the announced deposit goes with it: it took the next purchase's gold as a fee
+  if (sent.deposit or 0) > 0 and ns.Ledger then ns.Ledger.Unexpect("fee", -sent.deposit) end
+  ns.Print("Einstellen fehlgeschlagen.") sent = nil
+end end)

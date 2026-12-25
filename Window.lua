@@ -721,7 +721,8 @@ local function Rows()
             local Wr = ns.Writs
             local w
             for _, x in ipairs(ns.WRITS and ns.WRITS.list or {}) do if x[1] == en.writ then w = x end end
-            local npc, uiMap = w and Wr.Customer(w)
+            local npc, uiMap
+            if w then npc, uiMap = Wr.Customer(w) end
             sub = ("Writ: Ware abgeben bei %s, %d Ruf"):format(npc and npc ~= "" and (npc .. ", " .. (Wr.MapName(uiMap) or "?")) or "dem Kunden auf der Karte", w and Wr.Rep(w[5]) or 0)
           end
           if en.chosen and not known then sub = sub .. ", " .. YEL .. "Rezept nicht gelernt|r" end
@@ -847,8 +848,16 @@ local function Rows()
             local who = Cr.WhoMakes(e.via.spell)
             if who then srcText = ("herstellen lassen (%s)"):format(Sk.Short(who)) end
           end
+          if e.makeSelf then srcText = srcText .. " (gewählt)" end
           local sub = (e.alt and "oder herstellen: " or "") .. srcText .. (e.crafts and (", %d× herstellen"):format(e.crafts) or "") .. (e.held > 0 and (", %d da"):format(e.held) or "") .. BankBit(e)
             .. (e.way and (", %d im Briefkasten"):format(e.way) or "")
+          -- (Daniel 25.12.2026, Arcanite Bar) the cooldown of the way to make it, and what it costs ready made
+          local function Cd(spell, n)
+            return YEL .. (Cr.CooldownText(spell) or "Abklingzeit") .. (Cr.CooldownState(spell) and (", " .. Cr.CooldownState(spell)) or "")
+              .. ((n or 1) > 1 and (", nur 1 je Abklingzeit (%d nötig)"):format(n) or "") .. "|r"
+          end
+          if e.src == "craft" and e.cooldown then sub = sub .. ", " .. Cd(e.cooldown, e.crafts) end
+          if e.src == "craft" and e.ahEach then sub = sub .. (", fertig im AH %s je Stück"):format(M(e.ahEach)) end
           if e.buyReady then
             sub = sub .. ", fertig gekauft statt hergestellt" .. (e.readyEach and (" (hergestellt %s je Stück)"):format(M(e.readyEach)) or "")
           end
@@ -859,6 +868,7 @@ local function Rows()
             sub = sub .. (", hergestellt %s je Stück%s"):format(M(e.altEach),
               cheaper and (e.timeBuy and " " .. YEL .. "(billiger, kostet aber Zeit)|r" or " |cff4fd16b(billiger)|r") or "")
           end
+          if e.altCooldown and not optional then sub = sub .. ", " .. Cd(e.altCooldown, e.altCrafts) end
           -- (Daniel 22.11.2026: "wäre es nicht besser ich kaufe die modulatoren und könnte in der zeit essen craften") bought
           -- because the time of making it is worth more: what making would save an hour against the best Gold/h
           if e.timeBuy and (e.timeBuy.sec or 0) > 0 and not optional then
@@ -1333,11 +1343,23 @@ function ns.VisibleList(kind)
   return ns.lists[kind] or {}
 end
 
+-- (25.12.2026) the key on the shopping list: only rows the AH is to give and that still lack something (it stood on a first
+-- row already in the bags for good), and past a row that has nothing to buy right now
 function ns.SelectFirst()
-  if not W or not W:IsShown() then return end
+  if not W or not W:IsShown() or not KIND[tab] then return end
+  local B, list, at = ns.BuyState, {}, nil
+  local mats = KIND[tab] == "mats"
   for _, it in ipairs(W.items or {}) do
-    if it.entry and KIND[tab] and not it.entry.gone and not it.entry.head then ns.Select(it.entry, KIND[tab]) return end
+    local e = it.entry
+    if e and not e.gone and not e.head and not (mats and (e.alt or e.src ~= "ah" or ns.BuyNeed(e) == 0)) then
+      list[#list + 1] = e
+      if mats and B.kind == "mats" and B.entry and (B.entry == e or B.entry.id == e.id) and not at then at = #list end
+    end
   end
+  local e = list[at and at % #list + 1 or 1]
+  if not e then return end
+  W.headSel = nil
+  ns.Select(e, KIND[tab])
 end
 
 ---------------------------------------------------------------------------
@@ -1365,6 +1387,24 @@ local function HeadSel()
     if e and e.head and e.spell == s.spell and e.char == s.char and (e.chosen or false) == (s.chosen or false) then return e end
   end
 end
+function ns.HeadShown() return W and W:IsShown() and HeadSel() and true or false end
+-- (Daniel 25.12.2026: "manchmal will ich ein endprodukt direkt über die einkaufsliste kaufen") the product of a chosen
+-- recipe bought ready made; not what binds on pickup (never in the AH)
+local function BuyProduct(h)
+  local r = h.r
+  local id = type(r) == "table" and not h.listId and not h.writ and ns.Num(r.item)
+  if not id or id <= 0 or not ns.ScanState.open then return nil end
+  local bind = select(14, ns.Call((C_Item and C_Item.GetItemInfo) or GetItemInfo, id))
+  if bind == 1 or bind == 4 then return nil end
+  local n = max(1, floor((h.runs or 1) * (ns.Crafts.Avg(r) or 1) + 0.5))
+  return { text = "Fertig kaufen", onClick = function()
+    local u = ns.Prices.Buy(id, n)
+    W.headSel = nil
+    ns.Select({ id = id, need = n, total = n, src = "ah", maxUnit = u and max(u + 2, math.ceil(u * 1.25)) or nil,
+      purpose = "fertig statt hergestellt" }, "mats")
+    Draw()
+  end, tooltip = { "Fertig kaufen", { "Sucht das fertige Produkt im AH, für die Menge der Zeile. Die Anzahl lässt sich im Feld ändern." } } }
+end
 local function SetHeadRuns(e, n)
   n = tonumber(n)
   if not (e and n and n >= 1) then return end
@@ -1375,12 +1415,15 @@ local function SetHeadRuns(e, n)
     if ns.Crafts.sel then ns.Crafts.SetRuns(ns.Crafts.sel, n) end
   elseif e.tracked then
     ns.Crafts.SetTrackRuns(e.spell, n)
+    ns.Crafts.JobSet(e.spell, n)
   elseif e.favor then
     ns.Favor.Add(e.favor, n)
   elseif e.writ then
     ns.Writs.Add(e.writ, n)
   else
     ns.Skill.Add(e.char, e.spell, n)
+    -- (25.12.2026) "Liste setzt Auftrag" for these too: raised after a purchase, the vendor offered nothing more
+    if e.char == ns.Me() then ns.Crafts.JobSet(e.spell, n) end
   end
 end
 ns.SetHeadRuns = SetHeadRuns -- (tests)
@@ -1397,9 +1440,18 @@ ns.WindowCraftSel = CraftSel -- (tests)
 
 -- (Daniel 15.11.2026: "Alle herstellen aus dem Hauptfenster raus") crafting is done in the Herstellfenster beside the
 -- profession window (CraftWin.lua); the bar here only leads to the shopping list
+local PrimaryOf
 local function Primary()
-  local B, Cr = ns.BuyState, ns.Crafts
   local h = HeadSel()
+  local a, b = PrimaryOf(h)
+  if h and not b then
+    local ready = BuyProduct(h)
+    if a then b = ready else a = ready end
+  end
+  return a, b
+end
+function PrimaryOf(h)
+  local B, Cr = ns.BuyState, ns.Crafts
   if h then
     if h.chosen then
       -- (Durchsicht 11.11.2026) chosen in Berufe and not learned: nothing to craft
@@ -1460,13 +1512,24 @@ local function Primary()
     if p and p.commodity and not p.post then label = ("Kaufen: %d für %s (Schnitt %s)"):format(p.qty, M(p.total), M(floor(p.avg + 0.5)))
     elseif p and p.post then label = ("Einstellen: %d zu %s"):format(p.qty, M(p.unit))
     elseif p then label = "Kaufen: " .. M(p.price) end
-    local buy = { text = label, kind = "primary", disabled = not (p and B.state == "ready"), onClick = function() ns.BuyNow() end }
+    local buy = { text = label, kind = "primary", disabled = not (p and (B.state == "ready" or B.state == "requote")), onClick = function() ns.BuyNow() end }
     -- (Daniel 10.12.2026: "aber wenn ich es doch kaufen will?") nothing under the limit: buy at the live price anyway
     local o = B.over
     if not p and o and B.state == "ready" and B.kind == "mats" then
-      buy = { text = ("Trotzdem kaufen: %d ab %s"):format(o.qty, M(o.price)), kind = "primary", onClick = function() ns.BuyOver() Draw() end,
-        tooltip = { "Über der Grenze", { ("Billigstes Angebot %s je Stück, Grenze %s (gerechneter Preis plus 25 %%)."):format(M(o.price), M(o.limit)),
+      buy = { text = o.single and o.qty > 1 and ("Trotzdem kaufen: 1 von %d für %s"):format(o.qty, M(o.price))
+        or ("Trotzdem kaufen: %d ab %s"):format(o.qty, M(o.price)), kind = "primary", onClick = function() ns.BuyOver() Draw() end,
+        tooltip = { "Über der Grenze", { o.limit and ("Billigstes Angebot %s je Stück, Grenze %s (gerechneter Preis plus 25 %%)."):format(M(o.price), M(o.limit))
+          or ("Billigstes Angebot %s je Stück. Ohne Scan gibt es noch keinen Vergleichspreis."):format(M(o.price)),
           "Kauft die fehlende Menge zum Livepreis, die billigsten zuerst." } } }
+    end
+    if IsShop(tab) and B.entry and B.kind == "mats" and W and W.items then
+      for _, it in ipairs(W.items) do
+        local e = it.entry
+        if e and e.id == B.entry.id and not e.head and not e.alt then
+          local c = ns.MakeChoice(e)
+          if c then return buy, { text = c.short, onClick = c.onClick } end
+        end
+      end
     end
     -- (Daniel 13.11.2026: "auch auf die einkaufsliste zu packen? also einmal die crate dann die mats dazu") the chosen crate
     -- goes on the shopping list with its bundle
@@ -1606,7 +1669,7 @@ local function FillBar()
     if B.entry.purpose then title = name .. "  " .. MUT .. B.entry.purpose .. "|r" end
     -- (Daniel 11.11.2026) the outcome of the last purchase of this item stays in front for a while, in colour
     local st, text, hex = ns.BuySignal(id)
-    if st and not B.armed then sub = ("|c%s%s|r%s"):format(hex, text, (sub and sub ~= "") and ("  ·  " .. sub) or "")
+    if st and not B.armed and B.state ~= "requote" then sub = ("|c%s%s|r%s"):format(hex, text, (sub and sub ~= "") and ("  ·  " .. sub) or "")
     elseif not B.armed and ns.BoughtText and ns.BoughtText(id) then
       -- (Daniel 20.11.2026) after the signal the sum bought since the AH opened stays
       sub = ("|cff4fd16b%s|r%s"):format(ns.BoughtText(id), (sub and sub ~= "") and ("  ·  " .. sub) or "")
@@ -1620,12 +1683,14 @@ local function FillBar()
     -- (Daniel 07.11.2026) how many crafts go on the list: empty = until grey
     local e = SkillSel()
     W.qty:SetShown(e and W.bar.nActions > 0 and true or false)
-    if e and not W.qty._focus and W.qtySkill ~= e.spell then
-      local p = ns.Skill.InPlan(e.char, e.spell)
+    -- (25.12.2026) per character and planned number: the field kept the old one after a change on the shopping list
+    local p = e and ns.Skill.InPlan(e.char, e.spell)
+    local key = e and (tostring(e.char) .. ":" .. tostring(e.spell) .. ":" .. tostring(p and p[3]))
+    if e and not W.qty._focus and W.qtySkill ~= key then
       W.skillRuns = p and p[3] or nil
       W.qty:SetValue(W.skillRuns or "")
     end
-    W.qtySkill = e and e.spell
+    W.qtySkill = key
     W.bar:Layout(W.bar._w or W.bar:GetWidth())
     return
   end
@@ -1744,6 +1809,8 @@ local function Place()
   end
   -- the secure bag button hangs on UIParent, only anchored to the window: a protected child would make the Kit window
   -- itself protected (no closing or opening in combat); in combat it is left as it is
+  -- (25.12.2026) what a protected button is anchored to is protected in a fight too: anchored only while it shows, let go
+  -- when the fight starts (PLAYER_REGEN_DISABLED below)
   local deb = ns.DE.Button(UIParent)
   if deb.SetFrameStrata and not ns.Call(InCombatLockdown) then deb:SetFrameStrata("DIALOG") end
   if tab == "debag" then
@@ -1752,7 +1819,7 @@ local function Place()
       ns.DE.UpdateButton()
     end
     rx = rx + 240 + S.gap
-  elseif not ns.Call(InCombatLockdown) then deb:Hide() end
+  else ns.DebOff() end
   W.chips:Layout(max(120, w - (two and (S.pad + W.perks.w + S.gap) or rx) - S.pad - (W.atticX or 0)))
   -- (Daniel 20.11.2026) Kaufen has its own page (AHPage.lua): categories, search, results, the purchase
   if W.ahPage then W.ahPage:SetShown(tab == "ah") end
@@ -1851,6 +1918,19 @@ Draw = function()
       W.items = Sort(Signals(Rows()))
     end
   end
+  -- (25.12.2026) the rows are new on every draw: the chosen mat follows its row (count changed, bought elsewhere). A fixed
+  -- entry asks for its number whatever was bought, its row stays until that number changes.
+  local BS = ns.BuyState
+  local be = BS.entry
+  if IsShop(tab) and BS.kind == "mats" and be and not be.alt and (BS.state == "ready" or BS.state == "idle") then
+    local new
+    for _, it in ipairs(W.items) do
+      local e = it.entry
+      if e == be then new = nil break end
+      if e and not e.head and not e.alt and e.id == be.id and e.depth == be.depth and e.forSpell == be.forSpell and e.forVia == be.forVia then new = new or e end
+    end
+    if new and not (new.fixed and new.total == be.total) then ns.Rewant(new) end
+  end
   local s = ShownSort(W.items)
   W.shownSort = s
   local runMin = ns.Opt("runMin") or 30
@@ -1935,23 +2015,57 @@ end)
 function ns.WindowToggle(it)
   if it and it.foldKey and ns.db.ui and ns.db.ui.writFold then ns.db.ui.writFold[it.foldKey] = it.collapsed or nil Draw() end
 end
+-- (Daniel 25.12.2026) made or bought ready, per item: the entry of the right click and of the bar's second button. e: a
+-- row of the shopping list (no head, no other way); nil where the list has no choice (nobody can make it)
+function ns.MakeChoice(e)
+  local Cr = ns.Crafts
+  if not (e and e.id and not e.head and not e.alt) then return nil end
+  local id = e.id
+  if e.src == "craft" and e.via then
+    return { text = "Fertig kaufen statt herstellen", short = "Fertig kaufen", onClick = function() Cr.SetBuyReady(id, true) ns.Refresh() end }
+  end
+  if e.buyReady then
+    return { text = "Wieder selbst herstellen", short = "Selbst herstellen", onClick = function()
+      Cr.SetBuyReady(id, false)
+      -- an own list counts the recipes of all characters
+      local any, own = Cr.anyChar, tostring(tab):find("^sl%d") ~= nil
+      Cr.anyChar = any or own
+      local src = select(2, Cr.ReagentUnit(id))
+      Cr.anyChar, Cr.cache = any, nil
+      if src ~= "craft" then Cr.SetMakeSelf(id, true) end
+      ns.Refresh()
+    end }
+  end
+  if e.altVia and (e.need or 0) > 0 then
+    return { text = "Selbst herstellen statt kaufen", short = "Selbst herstellen", onClick = function() Cr.SetMakeSelf(id, true) ns.Refresh() end }
+  end
+end
+-- the purchase row of an own list's item below its head
+function ns.ListItemRow(h)
+  if not (h and h.head and h.listId and h.listKind == "item" and W and W.items) then return nil end
+  local under = false
+  for _, it in ipairs(W.items) do
+    local e = it.entry
+    if e and e.head then under = e.spell == h.spell
+    elseif under and e and not e.alt and e.id == h.id then return e end
+  end
+end
 local function OnRowClick(it, button)
   if not it or it.kind ~= "trow" then return end
   local e = it.entry
   if button == "RightButton" then
     -- (Daniel 24.11.2026: "rechtsklick im ah ansehen geht nicht mehr") the entry's menu begins with the AH search again
-    if e and e.head and e.listId then ns.ListEntryMenu(e, ns.FindItems(it)) return end
+    if e and e.head and e.listId then
+      local items = ns.FindItems(it) or {}
+      items[#items + 1] = ns.MakeChoice(ns.ListItemRow(e))
+      ns.ListEntryMenu(e, items)
+      return
+    end
     -- (Daniel 24.11.2026: "direkt das fertige produkt kaufen nicht erst herstellen") a row the list would make: buy it
     -- ready for this purchase, and back
     local first = ns.FindItems(it)
-    if e and not e.head and not e.alt and e.id and (e.buyReady or (e.src == "craft" and e.via)) then
-      local id, on = e.id, not e.buyReady
-      first = first or {}
-      first[#first + 1] = { text = on and "Fertig kaufen statt herstellen" or "Wieder selbst herstellen", onClick = function()
-        ns.Crafts.SetBuyReady(id, on)
-        ns.Refresh()
-      end }
-    end
+    local choice = IsShop(tab) and ns.MakeChoice(e)
+    if choice then first = first or {} first[#first + 1] = choice end
     if it.listHead then ns.ListEntryMenu(it.listHead, first) return end
     local kind, key = ns.ListTarget(it)
     if kind then ns.ListAddMenu(kind, key, it.title, first) end
@@ -1964,6 +2078,11 @@ local function OnRowClick(it, button)
     local Sk = ns.Skill
     if e and Sk.sel and Sk.sel.spell == e.spell and Sk.sel.char == e.char then Sk.sel = nil
     elseif e then Sk.sel = { char = e.char, spell = e.spell } end
+  elseif e and e.head and ns.ListItemRow(e) then
+    -- (Daniel 25.12.2026: "manchmal will ich ein endprodukt direkt über die einkaufsliste kaufen") the head of an item of
+    -- an own list is that item: the click searches it as its purchase row does
+    W.headSel = nil
+    ns.Select(ns.ListItemRow(e), KIND[tab])
   elseif e and e.head then
     -- (08.11.2026) a recipe on the shopping list: selected, the bar sets its count (Skillen opens from the bar's button)
     local s = W.headSel
@@ -2005,6 +2124,18 @@ Page = function(k)
 end
 ns.WindowPage = function(k) return Page(k) end -- (tests)
 
+function ns.DebOff()
+  if ns.Call(InCombatLockdown) then return end
+  local b = ns.DE.Button(UIParent)
+  b:Hide()
+  b:ClearAllPoints()
+end
+ns.On("PLAYER_REGEN_DISABLED", function() if W then ns.DebOff() end end)
+ns.On("PLAYER_REGEN_ENABLED", function()
+  if not W then return end
+  if W:IsShown() and tab == "debag" then ns.Refresh() else ns.DebOff() end
+end)
+
 local function BuildWith()
   ns.db.win = ns.db.win or {}
   W = UI.Window("ProfitdonFrame", { title = "Profitdon", logo = "Interface\\AddOns\\Profitdon\\Media\\portrait",
@@ -2018,7 +2149,7 @@ local function BuildWith()
       end
     end,
     onClose = function()
-      local b = ns.DE.Button(UIParent) if not ns.Call(InCombatLockdown) then b:Hide() end
+      ns.DebOff()
       -- (20.11.2026) Blizzard's window is away: shutting Profitdon leaves the AH (nothing else would show it)
       if ns.AHLeave then ns.AHLeave() end
     end,
@@ -2036,6 +2167,15 @@ local function BuildWith()
   if W.gear and W.gear.SetFrameLevel then
     local lv = W.close and W.close.GetFrameLevel and tonumber((W.close:GetFrameLevel())) or 0
     ns.Call(W.gear.SetFrameLevel, W.gear, math.max(lv, 511))
+  end
+  -- (25.12.2026) Escape hides the Kit's window without its onClose: the disenchant button stayed, the AH stayed open. Not
+  -- when the whole interface is hidden (Alt+Z: the window itself still counts as shown).
+  if UI == Kit then
+    W:SetScript("OnHide", function(self)
+      if self:IsShown() then return end
+      ns.DebOff()
+      if ns.AHLeave then ns.AHLeave() end
+    end)
   end
   W:Hide()
   for _, g in ipairs(GROUPS) do W:AddTab(g[1], g[2]) end
@@ -2284,7 +2424,7 @@ local function ToggleWindow(show, where)
   if show == nil then show = not W:IsShown() end
   if show and where then SwitchTab(where) end
   W:SetShown(show)
-  if not show and not ns.Call(InCombatLockdown) then ns.DE.Button(UIParent):Hide() end
+  if not show then ns.DebOff() end
   -- (20.11.2026) Blizzard's window is away: shutting Profitdon leaves the AH (the Kit's window calls onClose only for x)
   if not show and ns.AHLeave then ns.AHLeave() end
   if show then

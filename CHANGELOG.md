@@ -1,5 +1,20 @@
 # Profitdon
 
+## 0.2.89
+- Einkaufsliste: Gegenstände, die dein Charakter herstellen kann, stehen auch so da, auch bei Rezepten mit Abklingzeit (Arkanitbarren). Ist die Abklingzeit bereit und das Herstellen nicht teurer, plant die Liste die Mats ein. Sonst steht der Weg darunter, und du wählst mit Rechtsklick oder über die Leiste "Selbst herstellen" oder "Fertig kaufen".
+- Einkaufsliste: Das fertige Produkt lässt sich direkt kaufen, auch aus der Kopfzeile eines Rezepts ("Fertig kaufen").
+- Kaufen: Ein Kauf bleibt nicht mehr ohne Meldung liegen. Steigt der Preis zwischen Suche und Klick, steht der neue Preis auf dem Knopf und ein weiterer Klick kauft. Ein Klick in die Spielwelt bricht einen laufenden Kauf nicht mehr ab. Antwortet das Auktionshaus nicht oder lehnt ab, steht der Grund da. Gegenstände ohne bekannten Preis und Einzelstücke über der Grenze lassen sich mit "Trotzdem kaufen" kaufen.
+- Kaufen: Änderst du die Menge auf der Liste, zieht der Kaufknopf mit. Die Bestätigung großer Käufe gilt nur für die angezeigte Summe. Mehrere unbeantwortete Käufe zählen richtig.
+- Verkaufen: Ein Klick auf ein Angebot rechts übernimmt dessen Preis, auch wenn das billigste Angebot unter dem Händlerpreis liegt. Unter Händlerpreis stellt Profitdon nichts mehr von selbst ein, bei auffällig billigen Lockangeboten fragt es nach.
+- Einkaufsliste: Bei großen Mengen wird Kaufen, Herstellen und Händler mit der echten Menge verglichen.
+- Entzaubern: Der Knopf entzaubert nichts mehr, das inzwischen auf demselben Taschenplatz liegt, und bleibt nicht an Stücken über deiner Fertigkeit hängen.
+- Auswertung: Gleiche Verkäufe kurz nacheinander werden alle gebucht, Verkäufe kurz vor dem Schließen des Händlers landen richtig, kein Einbruch auf 0 Gold mehr in der Kurve.
+- Scan: Eine Option während des Vollscans zu ändern verfälscht die Preise nicht mehr.
+- Viele kleinere Korrekturen im Herstellfenster, bei Aufträgen, Auktionen und Import.
+
+## 0.2.88
+- Neue Schnittstelle für Questdons Rezeptliste: Umschalt-Klick auf ein Material sucht es in Profitdon, und die Liste zeigt die Mengen für die in Profitdon verfolgte Zahl an Herstellungen.
+
 ## 0.2.87
 - Händler: "verkauft" steht erst im Chat, wenn die Gegenstände wirklich aus den Taschen sind. Antwortet der Server langsam, sagt Profitdon nach 3 s, dass es wartet; ein zweiter Klick verkauft in der Zeit nichts doppelt. Kommt nach 60 s keine Antwort, steht da ehrlich, wie viele angefragt und wie viele bestätigt sind.
 - Einkaufen: Antwortet der Händler gar nicht (kein Gold weg, nichts in den Taschen), kauft Profitdon nicht mehr nach, sondern sagt es nach 30 s. Die Kaufzeile nennt dazu, was davon erst in den Taschen ist.

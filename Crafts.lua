@@ -798,10 +798,16 @@ ns.On("PLAYER_LOGIN", function() ns.After(2, function() ns.Job("Rezeptdaten", fu
 function Cr.MakesItem(id)
   if not makes then
     makes = {}
-    for spell in pairs(ns.CRAFTS or {}) do
+    local seen = {}
+    local function take(spell)
+      if seen[spell] then return end
+      seen[spell] = true
       local r = Cr.Recipe(spell)
       if r and r.item and r.item > 0 and #r.reag > 0 then makes[r.item] = makes[r.item] or {} table.insert(makes[r.item], r) end
     end
+    for spell in pairs(ns.CRAFTS or {}) do take(spell) end
+    -- (25.12.2026) recipes newer than the data, learned from the game's window
+    for spell in pairs(ns.db and type(ns.db.craftExtra) == "table" and ns.db.craftExtra or {}) do take(spell) end
   end
   return makes[id]
 end
@@ -917,8 +923,7 @@ ns.On("PLAYER_LOGIN", function() ns.After(10, function() Cr.CheckCooldowns() loc
 -- this character has learned the recipe (the rows say when a step on the way is only assumed, Berufe)
 function Cr.IKnow(spell) return Mine().known[spell] and true or false end
 
-local function CanMake(r)
-  if Cr.HasCooldown(r.spell) then return false end
+local function Learned(r)
   -- (Berufe) the profession looked at counts as had at its top
   if Cr.assume and r.prof == Cr.assume then return true end
   -- the recipe itself must be learned, the skill alone is not enough (until 11.11.2026 it was)
@@ -930,6 +935,7 @@ local function CanMake(r)
   -- (Daniel 19.11.2026, own lists: "wenn ich es selber herstellen kann oder einer meiner Chars") any character of the realm
   return Cr.anyChar and Cr.WhoMakes(r.spell) ~= nil or false
 end
+local function CanMake(r) return not Cr.HasCooldown(r.spell) and Learned(r) end
 Cr.CanMake = CanMake
 -- the character that knows a recipe: this one first, else another of the realm; nil: none
 function Cr.WhoMakes(spell)
@@ -1165,7 +1171,7 @@ end
 local function MemoKey(a1, a2)
   local st = ns.Prices.Store()
   return table.concat({ tostring(a1), tostring(a2), st and st.t or 0, ns.Prices.ver or 0, ns.liveVer or 0, ns.coreVer or 0,
-    ns.db.craftAll and 1 or 0, Cr.LiveEdge(), math.floor(time() / 3600), tostring(Cr.assumeChar), Cr.BagSig() }, "|")
+    ns.db.craftAll and 1 or 0, a1 ~= "vendor" and Cr.GoldHour() or 0, Cr.LiveEdge(), math.floor(time() / 3600), tostring(Cr.assumeChar), Cr.BagSig() }, "|")
 end
 local function Memo(name, f)
   return function(a1, a2)
@@ -1426,14 +1432,16 @@ function Cr.RunsTyped(v) return ns.db.craftRuns and ns.db.craftRuns[v.r.spell] a
 function Cr.SetRuns(v, n)
   ns.db.craftRuns = ns.db.craftRuns or {}
   ns.db.craftRuns[v.r.spell] = n and math.max(1, math.floor(n)) or nil
+  Cr.JobSet(v.r.spell, Cr.Runs(v))
+end
+function Cr.JobSet(spell, runs)
   -- (Daniel 16.11.2026, Bild Bronze Framework "319× herstellen", "fehlt 40": "ich hatte nur für 300 eingekauft ... vorher von
   -- 320 auf 300 runtergesetzt"; gewählt "Liste setzt Auftrag") the job of the Herstellfenster follows the list's number:
   -- it stands at exactly that many still to make, an old rest goes. A purchase after it with the same number changes
   -- nothing more (JobAdd).
   local t = Cr.JobTable and Cr.JobTable()
-  local j = t and t[v.r.spell]
+  local j = t and t[spell]
   if j then
-    local runs = Cr.Runs(v)
     j.runs, j.list, j.madeAt = (j.made or 0) + runs, runs, j.made or 0
     j.t = time()
     if ns.Touch then ns.Touch() end
@@ -1451,13 +1459,28 @@ function Cr.SetBuyReady(id, on)
   if not id then return end
   ns.db.buyReady = ns.db.buyReady or {}
   ns.db.buyReady[id] = on and true or nil
+  if on and type(ns.db.makeSelf) == "table" then ns.db.makeSelf[id] = nil end
   Cr.cache = nil
+  if ns.Touch then ns.Touch() end -- the kept profits (BeKey) count with the choice
+end
+-- (Daniel 25.12.2026: "manchmal packe ich z.b. arkanitbarren auf die einkaufsliste ... wenn dieser char das herstellen
+-- kann, dann sollte dies auch so in der einkaufsliste sein, als könnte ich das herstellen und nicht nur das endprodukt
+-- kaufen") the other choice: an item the list would buy is made, also with a recipe on a cooldown. It stands until it
+-- is taken back.
+function Cr.MakeSelf(id) local t = ns.db and ns.db.makeSelf return type(t) == "table" and t[id] and true or false end
+function Cr.SetMakeSelf(id, on)
+  if not id then return end
+  ns.db.makeSelf = type(ns.db.makeSelf) == "table" and ns.db.makeSelf or {}
+  ns.db.makeSelf[id] = on and true or nil
+  if on and type(ns.db.buyReady) == "table" then ns.db.buyReady[id] = nil end
+  Cr.cache = nil
+  if ns.Touch then ns.Touch() end
 end
 
-local function Route(id)
+local function RouteBy(id, can)
   local best, via, any
   for _, r in ipairs(Cr.MakesItem(id) or {}) do
-    local sum = CanMake(r) and 0 or nil
+    local sum = can(r) and 0 or nil
     if sum and not any then any = r end
     for _, g in ipairs(sum and r.reag or {}) do
       local u = g[1] ~= id and Cr.ReagentUnit(g[1])
@@ -1471,7 +1494,30 @@ local function Route(id)
   end
   return best, via or any
 end
+local function Route(id) return RouteBy(id, CanMake) end
 Cr.Route = Route
+-- the same with the learned recipes on a cooldown when no other makes it (Arcanite Bar, Mooncloth). By itself the list
+-- never makes a reagent that way (Gold Core, 11.11.2026), it shows the way and takes it when chosen. Third value: true
+-- for a recipe with a cooldown.
+function Cr.RouteAny(id)
+  local each, r = Route(id)
+  if r then return each, r, false end
+  each, r = RouteBy(id, Learned)
+  return each, r, r and true or nil
+end
+-- (Gold Core again: 1000 Gold Bars over a transmute with a cooldown are no way at all) for a mat of a recipe the way with
+-- a cooldown counts up to CD_CRAFTS crafts; what stands on an own list itself always shows it
+Cr.CD_CRAFTS = 5
+local function CdFits(r, cd, n) return not cd or math.ceil(n / Cr.Avg(r)) <= Cr.CD_CRAFTS end
+-- the way a step of the craft window is made (n: how many are lacking): with a cooldown only when chosen
+local function StepRoute(id, n)
+  if Cr.MakeSelf(id) then
+    local _, r, cd = Cr.RouteAny(id)
+    return r and CdFits(r, cd, n) and r or nil
+  end
+  local _, r = Route(id)
+  return r and CanMake(r) and r or nil
+end
 
 -- the shopping list of a row for its runs: { id, total, held, need, src, unit, cost, maxUnit, depth }; a reagent made
 -- here brings its own mats (depth 1, 2). maxUnit: the AH price limit of a purchase (10 % over the price counted)
@@ -1579,7 +1625,7 @@ function Cr.ShoppingList(entries, grouped)
   -- (Durchsicht 11.11.2026, Gold Core: 1000 Iron Bar bought for a step that could not be made) every row says what it is
   -- for: e.forItem (the recipe's result), e.forVia (the reagent made on the way it goes into, nil: straight into the
   -- result), e.forRuns; alt rows (the other way, "oder herstellen") carry e.parent, the row they would replace
-  local headItem, headRuns, headSpell
+  local headItem, headRuns, headSpell, listItem
   -- (Durchsicht der Rechnungen 15.11.2026) a mat that stands in two rows (straight and in a step, in two steps, in two
   -- recipes) was priced from the cheapest offer in each row: 100 units at 1s in the AH, then 10s, two rows of 100 came to
   -- 2g, 200 units cost 11g. taken[id]: the units of the item the rows before bought; a row pays what its units cost
@@ -1592,6 +1638,15 @@ function Cr.ShoppingList(entries, grouped)
     local all = P.Buy(id, from + need)
     local unit = all
     local tAll, short, src = P.BuyTotal(id, from + need)
+    local limit -- the price limit of the row stays that of the scan (the live price must not lift its own limit)
+    -- (25.12.2026) up to 20 units the row said "live" and showed the old scan's price, and its limit then refused the offers
+    if src == "live" then
+      limit = from + need <= 20 and all or P.Buy(id, 20)
+      local s1 = from + need > 20 and P.BuyTotal(id, from + need, nil, true)
+      local s0 = s1 and from > 0 and P.BuyTotal(id, from, nil, true) or 0
+      if s1 and s1 > 0 then limit = math.max(math.ceil(s1 / (from + need)), math.ceil((s1 - s0) / need)) end
+    end
+    if src == "live" and tAll and tAll > 0 then all = math.max(1, math.ceil(tAll / (from + need))) unit = all end
     if from > 0 and all then
       -- both sums from the same source (the live offers or the ladder); without one, from the averages
       local tBefore = tAll and P.BuyTotal(id, from)
@@ -1608,7 +1663,35 @@ function Cr.ShoppingList(entries, grouped)
     end
     -- (Daniel 24.11.2026: "icebreaker ist bei einer suche gar nicht im ah") a fresh search found no offer at all
     local b = P.Live(id)
-    return unit, short and true or false, src == "live", (b and not b.rows[1]) and true or false
+    return unit, short and true or false, src == "live", (b and not b.rows[1]) and true or false, limit
+  end
+  -- (25.12.2026) what need units cost made with r: the mats at the amount they take, what the bags and the mailbox hold for
+  -- them costs nothing more (mats bought and still in the mail must not turn the row to "buy"); a fixed entry counts neither
+  local function MadeSum(r, need)
+    local crafts, sum = math.ceil(need / Cr.Avg(r)), 0
+    for _, g in ipairs(r.reag) do
+      local u, s2 = Cr.ReagentUnit(g[1])
+      local held = fixedNow and 0 or math.max(0, left[g[1]] or 0) + math.max(0, wayLeft[g[1]] or 0)
+      local n2 = math.max(0, g[2] * crafts - held)
+      if s2 == "ah" and n2 > 20 then
+        u = ns.Prices.Buy(g[1], (taken[g[1]] or 0) + n2) or u
+        local vu = ns.Prices.VendorUnit(g[1])
+        if vu and u and vu < u then u = vu end
+      end
+      if not u and n2 > 0 then return nil end
+      sum = sum + (u or 0) * n2
+    end
+    return sum
+  end
+  -- the AH has the amount (a search that found nothing counts as none)
+  local function AhHas(id, n)
+    local b = ns.Prices.Live(id)
+    if b and not b.rows[1] then return false end
+    local tot, short = ns.Prices.BuyTotal(id, n)
+    if tot and short then return false end
+    local _, _, offers = ns.Prices.AH(id)
+    if not tot and offers and n > offers then return false end
+    return true
   end
   local function add(id, total, depth, unit, src, via, forVia)
     local held = fixedNow and 0 or math.min(total, math.max(0, left[id] or 0))
@@ -1621,7 +1704,7 @@ function Cr.ShoppingList(entries, grouped)
     -- would save: vendor or AH, no mats below. readyEach: what one made would cost, for the row's words.
     local ready, readyEach = Cr.BuyReady(id), nil
     if ready then
-      local each, r = Route(id)
+      local each, r = Cr.RouteAny(id)
       if r then readyEach = each elseif src ~= "craft" then ready = false end
       if src == "craft" then
         readyEach = readyEach or unit
@@ -1629,44 +1712,87 @@ function Cr.ShoppingList(entries, grouped)
         if vu then src, unit, via = "vendor", vu, nil else src, unit, via = "ah", ns.Prices.Buy(id, math.max(1, need)), nil end
       end
     end
+    -- (Daniel 25.12.2026, Arcanite Bar) made because it was chosen; an item put on an own list is made by itself too when
+    -- its recipe's cooldown is ready, one craft is enough and it costs no more than the AH
+    local own = listItem == id and depth == base
+    local chosen = not ready and Cr.MakeSelf(id)
+    if not ready and src ~= "craft" and (chosen or (own and src == "ah")) then
+      local each, r, cd = Cr.RouteAny(id)
+      local auto = not chosen and r and cd and own and each and need > 0 and need <= Cr.Avg(r) and Cr.CooldownLeft(r.spell) == 0
+      if auto then
+        local at, sum = ns.Prices.Buy(id, math.max(1, need)), MadeSum(r, need)
+        auto = sum and (not at or sum / need <= at)
+      end
+      if r and ((chosen and (own or CdFits(r, cd, need))) or auto) then
+        src, unit, via = "craft", each, r
+      else chosen = false end
+    end
     -- (Durchsicht 15.11.2026) at the depth limit a made reagent is not opened any more: it stood there as "make" without
     -- mats and cost nothing (long chains, leather). It is bought there: vendor or AH, without a price the list has none.
     if src == "craft" and depth >= 3 + base then
       local vu = ns.Prices.VendorUnit(id)
       if vu then src, unit, via = "vendor", vu, nil else src, unit, via = "ah", ns.Prices.Buy(id, 20), nil end
+      chosen = false
     end
     -- (Durchsicht 15.11.2026) buy or make was settled at the price of 20 units; many more cost more: 20 at 1s, then 10s,
     -- made 2s, 500 units stayed "buy" at 9s 60c. Settled again at the amount needed.
     -- (22.11.2026) the casting time counts here too (Cr.GoldHour)
-    if src == "ah" and need > 20 and depth < 3 + base and not ready then
-      local each, r = Route(id)
+    -- (25.12.2026) both sides at the amount: the mats of a way to make it were still priced for 20 units (1000 Rough
+    -- Blasting Powder: Rough Stone 2c for 20, 90c for 1000, "make" for 9g instead of 60s in the AH), and what the list
+    -- makes was never held against the AH again. Mats in the bags cost nothing more, as in the list itself.
+    if (src == "ah" or src == "craft") and need > 20 and depth < 3 + base and not ready and not chosen then
+      local each, r
+      if src == "craft" then each, r = unit, via else each, r = Route(id) end
       local at = each and r and ns.Prices.Buy(id, (taken[id] or 0) + need)
-      local sec = at and (Cr.Time(r) or 0) / Cr.Avg(r) or 0
-      if at and each + Cr.TimeGold(sec) < at then src, unit, via = "craft", each, r end
+      if at then
+        local sum = MadeSum(r, need)
+        local made = sum and sum / need
+        local sec = (Cr.Time(r) or 0) / Cr.Avg(r)
+        if made and made + Cr.TimeGold(sec) < at then src, unit, via = "craft", each, r
+        elseif made and src == "craft" and at < made and AhHas(id, (taken[id] or 0) + need) then src, unit, via = "ah", at, nil end
+      end
+    end
+    -- (25.12.2026) vendor or AH too: 500 Coarse Thread at 60c in the AH stood on the list, the vendor sells it at 10c (20
+    -- units were cheaper in the AH)
+    if src == "ah" and need > 20 then
+      local vu = ns.Prices.VendorUnit(id)
+      local at = vu and ns.Prices.Buy(id, (taken[id] or 0) + need)
+      if at and vu <= at then src, unit, via = "vendor", vu, nil end
     end
     local timeBuy = src == "ah" and select(7, Cr.ReagentUnit(id)) or nil
-    local short, live, none
+    local short, live, none, limU
     if src == "ah" and need > 0 then
       local u
-      u, short, live, none = AhPrice(id, need)
+      u, short, live, none, limU = AhPrice(id, need)
       unit = u or unit
     end
     local e = { id = id, total = total, held = held, way = way > 0 and way or nil, need = need, depth = depth, src = need == 0 and (held < total and "mail" or "stock") or src, unit = unit,
-      cost = (src ~= "craft" and unit) and unit * need or nil, maxUnit = unit and math.max(unit + 2, math.ceil(unit * 1.25)) or nil, via = via,
+      cost = (src ~= "craft" and unit) and unit * need or nil, maxUnit = unit and math.max((limU or unit) + 2, math.ceil((limU or unit) * 1.25)) or nil, via = via,
       short = short or nil, live = live or nil, none = none or nil, timeBuy = timeBuy,
       forItem = headItem, forRuns = headRuns, forVia = forVia, forSpell = headSpell,
       fixed = fixedNow or nil, -- (24.11.2026, Merchant.lua MatsPlan)
-      buyReady = ready or nil, readyEach = readyEach }
+      buyReady = ready or nil, readyEach = readyEach, makeSelf = chosen or nil }
+    -- (25.12.2026) made: what it costs ready made is said too, and that price limits a purchase of it (the limit came from
+    -- the cost of making it: the finished item was never bought, "Billigstes jetzt ..., über dem Grenzpreis")
+    if e.src == "craft" then
+      e.ahEach = ns.Prices.Buy(id, math.max(1, need))
+      if e.ahEach then e.maxUnit = math.max(e.maxUnit or 0, e.ahEach + 2, math.ceil(e.ahEach * 1.25)) end
+      e.cooldown = via and Cr.HasCooldown(via.spell) and via.spell or nil
+    end
     out[#out + 1] = e
     -- (Daniel 06.11.2026: "unter rough powder eingerückt dann rough stone sehen ... bei den anderen rezepten natürlich auch")
     -- bought, but a known recipe makes it: its mats indented below as the other way, with what one unit costs made
     -- (Daniel 07.11.2026: "auch wenn was in den taschen da ist, ich will den baum, vielleicht will ich ja mehr als 20 machen")
     -- all in the bags: the way to make it still shows, for the whole amount
     if ((need > 0 and src ~= "craft") or need == 0) and depth < 3 + base and not ready then
-      local each, r = Route(id)
+      local each, r, cd = Cr.RouteAny(id)
+      if r and not own and not CdFits(r, cd, need > 0 and need or total) then r = nil end
       if r then
         local crafts = math.ceil((need > 0 and need or total) / Cr.Avg(r))
-        e.altEach, e.altCrafts = each, crafts
+        e.altEach, e.altCrafts, e.altVia, e.altCooldown = each, crafts, r, cd and r.spell or nil
+        -- (25.12.2026) an item of an own list: its mats are bought for that recipe, a job of the Herstellfenster
+        local forS, forR = headSpell, headRuns
+        if own and Cr.IKnow(r.spell) then forS, forR = r.spell, crafts end
         for _, g in ipairs(r.reag) do
           local u, s2 = Cr.ReagentUnit(g[1])
           local t = g[2] * crafts
@@ -1675,17 +1801,20 @@ function Cr.ShoppingList(entries, grouped)
           if s2 == "ah" and n2 > 0 then u = ns.Prices.Buy(g[1], n2) or u end
           out[#out + 1] = { id = g[1], total = t, held = held2, need = n2, depth = depth + 1, alt = true, src = n2 == 0 and "stock" or s2 or "ah",
             unit = u, cost = u and u * n2 or nil, maxUnit = u and math.max(u + 2, math.ceil(u * 1.25)) or nil,
-            parent = e, forItem = headItem, forRuns = headRuns, forVia = id, forSpell = headSpell }
+            parent = e, forItem = headItem, forRuns = forR, forVia = id, forSpell = forS }
         end
       end
     end
     if need > 0 and src == "craft" and via and depth < 3 + base then
       local crafts = math.ceil(need / Cr.Avg(via))
       e.crafts = crafts
+      local keepS, keepR = headSpell, headRuns
+      if own and Cr.IKnow(via.spell) then headSpell, headRuns = via.spell, crafts end
       for _, g in ipairs(via.reag) do
         local u, s2, _, _, via2 = Cr.ReagentUnit(g[1])
         add(g[1], g[2] * crafts, depth + 1, u, s2 or "ah", via2, id)
       end
+      headSpell, headRuns = keepS, keepR
     end
   end
   -- the sources now, not those of the moment the row was chosen (a vendor visited since, a fresh scan)
@@ -1695,6 +1824,7 @@ function Cr.ShoppingList(entries, grouped)
     local first = #out + 1
     headItem, headRuns = grp.en and grp.en.r and grp.en.r.item or nil, grp.en and max1(grp.en.runs) or nil
     headSpell = grp.en and grp.en.r and grp.en.r.spell or nil
+    listItem = grp.en and grp.en.r and grp.en.r.listItem or nil
     fixedNow = grp.en and grp.en.fixed and true or false
     for _, id in ipairs(grp.order) do
       local u, src, _, _, via = Cr.ReagentUnit(id)
@@ -1959,8 +2089,8 @@ function Cr.NextStepAll(v, runs)
     for _, g in ipairs(r.reag) do
       local lack = g[2] * want - (bags[g[1]] or 0)
       if lack > 0 and not seen[g[1]] and depth < 3 then
-        local _, r2 = Route(g[1])
-        if r2 and CanMake(r2) then
+        local r2 = StepRoute(g[1], lack)
+        if r2 then
           local crafts = math.ceil(lack / Cr.Avg(r2))
           local sub = step(r2, crafts, depth + 1, seen)
           if sub then return sub end
@@ -2044,6 +2174,7 @@ end
 function Cr.SetTrackRuns(spell, n)
   ns.db.trackRuns = type(ns.db.trackRuns) == "table" and ns.db.trackRuns or {}
   ns.db.trackRuns[spell] = n and max1(n) or nil
+  if ns.TrackRunsChanged then ns.TrackRunsChanged(spell) end -- API.lua: Questdon's recipe list
 end
 -- the X of the shopping list: the tick in the profession window goes off
 function Cr.Untrack(spell)
@@ -2174,6 +2305,15 @@ function Cr.JobAdd(spell, runs, mode)
 end
 function Cr.JobRemove(spell) if ns.db then JobTable()[spell] = nil end end
 function Cr.JobMade(spell)
+  -- (25.12.2026) crafts of a step for another product count for that one: 10 Rough Blasting Powder as a job of its own were
+  -- "done" after the powder for the dynamite
+  local lc = Cr.lastCraft
+  if lc and lc.step and lc.spell == spell and (lc.left or 0) > 0 then
+    local now, r = GetTime(), Cr.Recipe(spell)
+    -- a step broken off: what is made later counts for the job again
+    if now - (lc.tick or lc.t or now) <= (r and Cr.Time(r) or 3) + 15 then lc.tick, lc.left = now, lc.left - 1 return end
+    lc.step = nil
+  end
   local j = ns.db and JobTable()[spell]
   if not j then return end
   j.made = (j.made or 0) + 1
@@ -2223,24 +2363,36 @@ end)
 -- first (a reagent the bags lack and a learned recipe without a cooldown makes, as Cr.NextStepAll; its own mats one more
 -- step in) and the mats, last the product itself. Rows: { head, id, runs } / { step, r, id, depth, crafts (needed), n
 -- (possible now), want, have } / { mat, id, depth, want, have } / { final, r, id, n, runs }
+local function MyCdLeft(spell)
+  if not Cr.HasCooldown(spell) then return nil end
+  local e = Mine().cd
+  local left = type(e) == "table" and tonumber(e[spell])
+  left = left and left - time() or 0
+  return left > 0 and left or nil
+end
 function Cr.JobRows(job)
-  local out = {}
-  local bags = ns.Bags()
+  -- (25.12.2026) a mat two rows need (straight and in a step) is there once: both rows said "da" and the product then
+  -- could not be made. left: what the rows before leave.
+  local out, left = {}, {}
+  for id, n in pairs(ns.Bags()) do left[id] = n end
   out[1] = { head = true, id = job.r.item, runs = job.runs, job = job, depth = 0 }
   local function walk(r, want, depth, seen)
     seen[r.item] = true
     for _, g in ipairs(r.reag) do
-      local need, have = g[2] * want, bags[g[1]] or 0
+      local need = g[2] * want
+      local have = math.min(need, left[g[1]] or 0)
+      left[g[1]] = (left[g[1]] or 0) - have
       local lack = need - have
       local r2
       if lack > 0 and not seen[g[1]] and depth < 3 then
-        local _, via = Route(g[1])
-        if via and CanMake(via) then r2 = via end
+        r2 = StepRoute(g[1], lack)
       end
       if r2 then
         local crafts = math.ceil(lack / Cr.Avg(r2))
         local mc, mm, mf = Cr.MaxCraft({ r = r2 })
-        out[#out + 1] = { step = true, r = r2, id = g[1], depth = depth + 1, crafts = crafts, n = math.min(crafts, mc),
+        local cdLeft = MyCdLeft(r2.spell)
+        if cdLeft then mc, mf = 0, nil end
+        out[#out + 1] = { step = true, cdLeft = cdLeft, r = r2, id = g[1], depth = depth + 1, crafts = crafts, n = math.min(crafts, mc),
           mats = mm, roomFree = mc < crafts and mf or nil, want = need, have = have, job = job }
         walk(r2, crafts, depth + 1, seen)
       else
@@ -2255,6 +2407,9 @@ function Cr.JobRows(job)
   -- stays on the button. Steps keep the room check (their output is the next step's mats).
   local mc, mm, mf = Cr.MaxCraft({ r = job.r })
   local n = math.min(job.runs, mm or mc)
+  -- (25.12.2026) a recipe with a cooldown is made once, and not while it runs
+  local cdLeft = MyCdLeft(job.r.spell)
+  if cdLeft then n = 0 elseif Cr.HasCooldown(job.r.spell) then n = math.min(n, 1) end
   -- (16.11.2026) no room even for the first craft: nothing can start, the button is off and the line says so
   local noRoom = n > 0 and mc == 0
   if noRoom then n = 0 end
@@ -2264,7 +2419,7 @@ function Cr.JobRows(job)
   for _, row in ipairs(out) do if row.step and (row.crafts or 0) > 0 then pend = true end end
   out[#out + 1] = { final = true, r = job.r, id = job.r.item, depth = 0, runs = job.runs, n = n,
     mats = mm, roomN = (not noRoom and mc < n) and mc or nil, roomFree = mc < (mm or 0) and mf or nil, noRoom = noRoom or nil, job = job,
-    stepsLeft = pend or nil }
+    stepsLeft = pend or nil, cdLeft = cdLeft }
   return out
 end
 -- (Daniel 16.11.2026: "unten dürfte sich auch mitändern und muss nicht stehen bleiben") what the bags hold now for a recipe,
@@ -2282,6 +2437,7 @@ function Cr.CraftRow(row)
   local n = (row.n or 0) > 0 and Cr.TimeCap(row.r, row.n) or 0
   local ok, why = Cr.CraftNow(row.r, n)
   if not ok then return false, why end
+  if Cr.lastCraft then Cr.lastCraft.step, Cr.lastCraft.left = row.step, n end
   local name = ns.ItemInfo(row.r.item) or ("Item " .. row.r.item)
   if row.final and row.job then
     ns.db.made = ns.db.made or {}
@@ -2301,6 +2457,7 @@ function Cr.Others(prof, skip)
     local r = not (skip and skip[spell]) and Cr.Recipe(spell)
     if r and r.item and r.item > 0 and #r.reag > 0 and (not prof or r.prof == prof) then
       local n = Cr.MaxCraft({ r = r })
+      if n > 0 and Cr.HasCooldown(spell) then n = MyCdLeft(spell) and 0 or 1 end
       if n > 0 then out[#out + 1] = { other = true, r = r, id = r.item, n = n, depth = 0 } end
     end
   end

@@ -26,6 +26,14 @@ local GRACE, WAIT = 2, 0.3
 local gold, booked0, gold0
 local openAt, closedAt = {}, {}
 local function Open(k) return openAt[k] or (closedAt[k] and GetTime() - closedAt[k] <= GRACE) end
+-- (25.12.2026) the few seconds after a window shut count only while no other window is open: the mailbox opened right
+-- after the AH booked an invoice's gold a second time as an AH purchase
+local function At(k)
+  if openAt[k] then return true end
+  if not Open(k) then return false end
+  for w in pairs(openAt) do if w ~= k then return false end end
+  return true
+end
 local function Gold() return ns.Num(ns.Call(GetMoney)) or 0 end
 local function Book(m, out, inn, n)
   if ns.Report and m then ns.Report.Book(m, out, inn, n) end
@@ -252,16 +260,34 @@ local function ReadInbox()
     local _, _, sender, _, money, cod = ns.Call(GetInboxHeaderInfo, i)
     local kind = ns.Call(GetInboxInvoiceInfo, i)
     money = ns.Num(money) or 0
-    if money > 0 then list[#list + 1] = { money = money, invoice = kind, ah = kind ~= nil or sender == "Auction House" or sender == "Auktionshaus" } end
+    if money > 0 then list[#list + 1] = { money = money, sig = kind == "seller" and ns.Report and ns.Report.InvoiceSig(i) or nil, invoice = kind, ah = kind ~= nil or sender == "Auction House" or sender == "Auktionshaus" } end
   end
   local left, t = {}, GetTime()
   for _, e in ipairs(list) do
-    local k = e.money .. "|" .. tostring(e.invoice) .. "|" .. tostring(e.ah)
-    left[k] = (left[k] or 0) + 1
+    if not e.sig then
+      local k = e.money .. "|" .. tostring(e.invoice) .. "|" .. tostring(e.ah)
+      left[k] = (left[k] or 0) + 1
+    end
   end
+  -- (25.12.2026) invoices by themselves (goods, price and expiry), the same expiry first: by the gold alone the wrong one
+  -- of several alike counted as emptied
+  local used, open = {}, {}
+  local function Match(e, tol)
+    local best
+    for _, x in ipairs(list) do
+      local d = x.sig and not used[x] and x.sig[1] == e.sig[1] and math.abs(x.sig[2] - e.sig[2])
+      if d and d <= tol and (not best or d < math.abs(best.sig[2] - e.sig[2])) then best = x end
+    end
+    if best then used[best] = true return true end
+  end
+  for _, e in ipairs(inbox) do if e.sig and not Match(e, 5) then open[e] = true end end
   for _, e in ipairs(inbox) do
-    local k = e.money .. "|" .. tostring(e.invoice) .. "|" .. tostring(e.ah)
-    if (left[k] or 0) > 0 then left[k] = left[k] - 1 else e.t = t gone[#gone + 1] = e end
+    if e.sig then
+      if open[e] and not Match(e, 20 * 60) then e.t = t gone[#gone + 1] = e end
+    else
+      local k = e.money .. "|" .. tostring(e.invoice) .. "|" .. tostring(e.ah)
+      if (left[k] or 0) > 0 then left[k] = left[k] - 1 else e.t = t gone[#gone + 1] = e end
+    end
   end
   inbox = list
 end
@@ -296,6 +322,14 @@ local function MailSettle(delta)
     rest = rest - a
     remove[e] = true
     if e.invoice == "seller" then -- booked with the invoice
+      -- its gold is taken (Report.lua R.InvoiceTaken): only a mail seen leaving the box, and not back in it (a box read
+      -- before it was filled)
+      if e.t and e.sig then
+        local here = 0
+        for _, x in ipairs(inbox) do if x.sig and x.sig[1] == e.sig[1] and math.abs(x.sig[2] - e.sig[2]) <= 5 then here = here + 1 end end
+        -- (like ones sold within seconds: fewer in the box than known)
+        if here == 0 or ns.Report.InvoiceOpen(e.sig) > here then ns.Report.InvoiceTaken(e.sig) end
+      end
     elseif e.ah then Book("ahbuy", 0, a, 1)
     else Book("mail", 0, a, 1) end
   end
@@ -328,12 +362,15 @@ local function Settle()
   -- is settled (PLAYER_LEAVING_WORLD), the next entering sets the gold anew.
   if leaving or (now == 0 and gold > 0) then return end
   local delta = now - gold
-  if Open("merchant") and shop then
+  if At("merchant") and shop then
     if not MerchantSettle(delta) then return end
   elseif delta == 0 then return
-  elseif Open("ah") then AHSettle(delta)
-  elseif Open("mail") then MailSettle(delta)
-  elseif Open("trade") then Book("mail", delta < 0 and -delta or 0, delta > 0 and delta or 0, 1)
+  elseif At("ah") then AHSettle(delta)
+  elseif At("mail") then
+    -- (a purchase announced at the AH just before)
+    local d = delta < 0 and UseExpected(delta) or delta
+    if d ~= 0 then MailSettle(d) end
+  elseif At("trade") then Book("mail", delta < 0 and -delta or 0, delta > 0 and delta or 0, 1)
   else
     delta = UseExpected(delta)
     if delta > 0 then Book("loot", 0, delta, 1) elseif delta < 0 then Book("upkeep", -delta, 0, 1) end
@@ -364,18 +401,19 @@ ns.On("PLAYER_ENTERING_WORLD", function()
   if leaving then leaving = nil local g = Gold() if g > 0 then gold = g end end
   if not gold then Baseline() end
 end)
-ns.On("PLAYER_LEAVING_WORLD", function() leaving = true end)
+ns.On("PLAYER_LEAVING_WORLD", function() if not leaving then ns.Try(Settle) end leaving = true end)
 ns.On("PLAYER_LOGOUT", function() leaving = true end)
 function L._Leaving(v) leaving = v or nil end -- (tests)
 ns.On("PLAYER_MONEY", SettleSoon)
-ns.On("BAG_UPDATE_DELAYED", function() if shop then SettleSoon() end end)
+ns.On("BAG_UPDATE_DELAYED", function() if shop and At("merchant") then SettleSoon() end end)
 ns.On("MERCHANT_SHOW", function() openAt.merchant = true shop = { bags = Counts(), sold = {} } end)
 ns.On("MERCHANT_CLOSED", function()
   ns.Try(Settle)
-  openAt.merchant, closedAt.merchant, shop = nil, GetTime(), nil
+  -- what was sold stays for the grace (gold that comes after the shutting was booked as loot)
+  openAt.merchant, closedAt.merchant = nil, GetTime()
 end)
 ns.On("AUCTION_HOUSE_SHOW", function() openAt.ah = true end)
-ns.On("AUCTION_HOUSE_CLOSED", function() openAt.ah, closedAt.ah = nil, GetTime() end)
+ns.On("AUCTION_HOUSE_CLOSED", function() ns.Try(Settle) openAt.ah, closedAt.ah = nil, GetTime() end)
 ns.On("MAIL_SHOW", function() openAt.mail = true ns.Try(ReadInbox) end)
 ns.On("MAIL_INBOX_UPDATE", function() if openAt.mail then ns.Try(ReadInbox) end end)
 ns.On("MAIL_CLOSED", function() openAt.mail, closedAt.mail = nil, GetTime() end)

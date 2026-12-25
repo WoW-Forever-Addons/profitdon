@@ -252,16 +252,17 @@ ns.On("OWNED_AUCTIONS_UPDATED", function()
   if not (ns.db and type(A) == "table" and A.GetNumOwnedAuctions and A.GetOwnedAuctionInfo) then return end
   if A.HasFullOwnedAuctionResults and ns.Call(A.HasFullOwnedAuctionResults) == false then return end
   local n = ns.Num(ns.Call(A.GetNumOwnedAuctions)) or 0
-  local list = {}
+  local list, sold = {}, {}
   for i = 1, n do
     local o = ns.Call(A.GetOwnedAuctionInfo, i)
     local id = type(o) == "table" and type(o.itemKey) == "table" and ns.Num(o.itemKey.itemID)
     -- status 0: active (1: sold, the gold waits in the mail)
     if id and (ns.Num(o.status) or 0) == 0 then
       list[#list + 1] = { id, ns.Num(o.quantity) or 1, ns.Num(o.buyoutAmount), (ns.Num(o.timeLeftSeconds) or 86400) / 3600 }
-    end
+    elseif id then sold[id] = (sold[id] or 0) + (ns.Num(o.quantity) or 1) end
   end
   R.SyncOwned(list)
+  Store().soldSeen, Store().syncT = sold, time()
   ns.Fact("ownedSync", ("%d aktive eigene Auktionen übernommen"):format(#list))
 end)
 -- (Daniel 14.12.2026, Elixir of the Grizzly "kaum", -100 %) units of an item still running at the AH, all characters:
@@ -281,6 +282,9 @@ end
 
 local function SoldPosted(id, qty)
   local r = Store()
+  -- (25.12.2026) the game's own list already left this sale out (R.SyncOwned): taken off twice, what still runs was gone
+  local s = type(r.soldSeen) == "table" and math.min(r.soldSeen[id] or 0, qty) or 0
+  if s > 0 then r.soldSeen[id], qty = r.soldSeen[id] - s, qty - s end
   for _, p in ipairs(r.posted) do
     if p[1] == id and qty > 0 then
       local take = math.min(qty, p[2])
@@ -301,7 +305,8 @@ function R.Snapshot(force)
   lastSnap = GetTime()
   local r = Store()
   local gold = ns.Num(ns.Call(GetMoney))
-  if not gold then return end
+  -- (25.12.2026) gold read as 0 while leaving the world: a point of 0 in the curve (Ledger.lua has the same guard)
+  if not gold or (gold == 0 and (r.gold or 0) > 0) then return end
   local goods = R.BagValue() + R.PostedValue()
   r.gold, r.goods, r.t = gold, goods, time()
   -- (Durchsicht 15.11.2026) the first sum seen today, kept: "Heute" counted against the point of the running hour, which
@@ -362,10 +367,9 @@ end
 ---------------------------------------------------------------------------
 -- AH sales from the invoices at the mailbox
 ---------------------------------------------------------------------------
-local byName
+local byName = {}
 local function ItemByName(name)
-  if not byName then
-    byName = {}
+  if not byName[name] then -- (25.12.2026) again for a name still missing: names load late, recipes are learned
     for id in pairs(ns.SellWanted and ns.SellWanted() or {}) do local n = ns.ItemInfo(id) if n then byName[n] = id end end
   end
   local id = byName[name]
@@ -385,6 +389,33 @@ local function Products()
   return out
 end
 
+-- (25.12.2026) the same goods at the same price sold again within 20 minutes, the first invoice's gold already taken: the
+-- second one counted as known and was never booked. An invoice whose gold was taken (Ledger.lua) only stands for a mail
+-- without gold from then on. ProfitdonDB.invTaken["sig|expiry"] = true.
+function R.InvoiceSig(i)
+  local _, _, _, _, _, _, daysLeft = ns.Call(GetInboxHeaderInfo, i)
+  local kind, name, _, bid, _, _, cut, _, _, _, count = ns.Call(GetInboxInvoiceInfo, i)
+  bid = ns.Num(bid)
+  if kind ~= "seller" or not bid or type(name) ~= "string" then return nil end
+  return { table.concat({ name, ns.Num(count) or 1, bid, ns.Num(cut) or 0 }, "|"), time() + math.floor((ns.Num(daysLeft) or 30) * 86400) }
+end
+local function Taken() ns.db.invTaken = type(ns.db.invTaken) == "table" and ns.db.invTaken or {} return ns.db.invTaken end
+-- how many of these are known and not taken yet, within 5 s of its expiry
+function R.InvoiceOpen(s)
+  local n = 0
+  for _, e in ipairs(ns.db.invSeen and ns.db.invSeen[s[1]] or {}) do
+    if math.abs(e - s[2]) <= 5 and not Taken()[s[1] .. "|" .. e] then n = n + 1 end
+  end
+  return n
+end
+function R.InvoiceTaken(s)
+  local best
+  for _, e in ipairs(ns.db.invSeen and ns.db.invSeen[s[1]] or {}) do
+    local d = math.abs(e - s[2])
+    if d < 20 * 60 and not Taken()[s[1] .. "|" .. e] and (not best or d < math.abs(best - s[2])) then best = e end
+  end
+  if best then Taken()[s[1] .. "|" .. best] = true end
+end
 -- every seller invoice once: its signature and the mail's expiry (days left), kept 31 days
 function R.ReadInvoices()
   if not ns.db then return 0 end
@@ -395,7 +426,8 @@ function R.ReadInvoices()
   local used = {}
   local n = ns.Num(ns.Call(GetInboxNumItems)) or 0
   for i = 1, math.min(n, 50) do
-    local _, _, _, _, _, _, daysLeft = ns.Call(GetInboxHeaderInfo, i)
+    local _, _, _, _, money, _, daysLeft = ns.Call(GetInboxHeaderInfo, i)
+    money = ns.Num(money) or 0
     local kind, name, _, bid, _, deposit, consignment, _, _, _, count = ns.Call(GetInboxInvoiceInfo, i)
     bid = ns.Num(bid)
     if kind == "seller" and bid and type(name) == "string" then
@@ -406,7 +438,7 @@ function R.ReadInvoices()
       local known = false
       used[sig] = used[sig] or {}
       for k, e in ipairs(list) do
-        if not used[sig][k] and math.abs(e - exp) < 20 * 60 then known = true used[sig][k] = true break end
+        if not used[sig][k] and math.abs(e - exp) < 20 * 60 and not (money > 0 and Taken()[sig .. "|" .. e]) then known = true used[sig][k] = true break end
       end
       if not known then used[sig][#list + 1] = true end
       if not known then
@@ -418,11 +450,17 @@ function R.ReadInvoices()
         -- (16.11.2026) what each product brought (RecipeLog.lua)
         if id and not IsMat(id) and Products()[id] and ns.RecipeLog then ns.RecipeLog.Sold(id, count, net) end
         ns.db.invMoved = ns.db.invMoved or {}
-        ns.db.invMoved[sig .. "|" .. exp] = true -- booked as it should be, nothing to move later
+        if id then ns.db.invMoved[sig .. "|" .. exp] = true end -- booked as it should be, nothing to move later
         -- the deposit comes back with the sale
         if (ns.Num(deposit) or 0) > 0 then R.Book("fee", 0, ns.Num(deposit), 0) end
         if id then
-          SoldPosted(id, count)
+          -- sold and paid before the game's own list was read: that list left it out already
+          local sync = tonumber(Store().syncT)
+          if not (sync and exp - 30 * 86400 <= sync) then SoldPosted(id, count)
+          else
+            local ss = Store().soldSeen
+            if type(ss) == "table" and ss[id] then ss[id] = math.max(0, ss[id] - count) end
+          end
           if ns.Market then ns.Market.OwnSold(id, count, net) end
         end
         booked = booked + 1
@@ -434,6 +472,7 @@ function R.ReadInvoices()
     for _, e in ipairs(list) do if e > now - 86400 then keep[#keep + 1] = e end end
     seen[sig] = #keep > 0 and keep or nil
   end
+  for k in pairs(Taken()) do if (tonumber(k:match("|(%d+)$")) or 0) <= now - 86400 then ns.db.invTaken[k] = nil end end
   if booked > 0 then ns.Touch() R.Snapshot(true) if ns.Refresh then ns.Refresh() end end
   return booked
 end
