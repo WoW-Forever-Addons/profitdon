@@ -15,14 +15,17 @@ local NEUTRAL = { ["Booty Bay"] = true, ["Gadgetzan"] = true, ["Everlook"] = tru
 -- answer and the keys are kept until the zone changes (ZONE_CHANGED, ZONE_CHANGED_INDOORS, ZONE_CHANGED_NEW_AREA,
 -- PLAYER_ENTERING_WORLD); nothing is kept while the zone has no name yet or the realm is unknown ("?")
 local atNeutral, keyOf = nil, {}
-function P.ZoneDirty() atNeutral, keyOf = nil, {} end
+local own -- (25.12.2026) { t, rows } of the auction house here (Row), taken without asking zone and store each time
+P.storeSeq = 0 -- another auction house counts, or a store began
+local function OwnDirty() own = nil P.storeSeq = P.storeSeq + 1 end
+function P.ZoneDirty() atNeutral, keyOf = nil, {} OwnDirty() end
 for _, e in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do ns.On(e, P.ZoneDirty) end
 
 function P.AtNeutral()
   if atNeutral ~= nil then return atNeutral end
   local sub, zone = ns.Call(GetSubZoneText) or "", ns.Call(GetZoneText) or ""
   local v = NEUTRAL[sub] or NEUTRAL[zone] or false
-  if sub ~= "" or zone ~= "" then atNeutral = v end
+  if sub ~= "" or zone ~= "" then atNeutral = v OwnDirty() end
   return v
 end
 
@@ -184,6 +187,11 @@ function P.Store(key)
 end
 
 local function Row(key, id)
+  if not key and own and not ns.bagCacheOff then
+    local r = own.rows[id]
+    if r ~= nil then return r or nil end
+  end
+  local here = not key
   key = key or P.StoreKey()
   local st = P.Store(key)
   if not st then return nil end
@@ -200,6 +208,7 @@ local function Row(key, id)
     else r = false end
     c.rows[id] = r
   end
+  if here and atNeutral ~= nil and keyOf[atNeutral] then own = c end
   return r or nil
 end
 P.Row = Row
@@ -207,7 +216,7 @@ P.Row = Row
 -- the tooltip's disenchant values are kept for the same version (Disenchant.lua DE.TipValue)
 P.ver = 0
 P.allVer = 0 -- (25.12.2026) as P.ver without the single items (ns.itemVer counts those)
-function P.Invalidate() cache = {} P.ver, P.allVer = P.ver + 1, P.allVer + 1 end
+function P.Invalidate() cache = {} OwnDirty() P.ver, P.allVer = P.ver + 1, P.allVer + 1 end
 
 -- lowest buyout per unit, median per unit, quantity, auctions, scan age in seconds
 function P.AH(id, key)
@@ -277,11 +286,15 @@ function P.BuyTotal(id, n, key, scanOnly)
   local r = Row(key, id)
   if not (r and r[12]) then return nil end
   local q = r[3]
-  local pts = { { 0, 0 } }
-  for _, x in ipairs({ { 20, r[6] }, { 50, r[8] }, { 100, r[7] }, { 200, r[9] }, { 500, r[10] }, { 1000, r[11] }, { 2000, r[12] } }) do
-    local k = math.min(x[1], q)
-    if k > pts[#pts][1] then pts[#pts + 1] = { k, k * x[2] } end
-    if x[1] >= q then break end
+  local pts = r.pts -- (25.12.2026) worked out once per row: the lists ask some ten thousand times
+  if not pts then
+    pts = { { 0, 0 } }
+    for _, x in ipairs({ { 20, r[6] }, { 50, r[8] }, { 100, r[7] }, { 200, r[9] }, { 500, r[10] }, { 1000, r[11] }, { 2000, r[12] } }) do
+      local k = math.min(x[1], q)
+      if k > pts[#pts][1] then pts[#pts + 1] = { k, k * x[2] } end
+      if x[1] >= q then break end
+    end
+    r.pts = pts
   end
   local short = n > q
   for i = 2, #pts do
@@ -331,7 +344,7 @@ function P.SaveItem(key, id, v)
   key = key or P.StoreKey()
   ns.db.ah = ns.db.ah or {}
   local st = ns.db.ah[key]
-  if not st then st = { t = time(), i = {}, n = 0, part = true } ns.db.ah[key] = st end
+  if not st then st = { t = time(), i = {}, n = 0, part = true } ns.db.ah[key] = st OwnDirty() end
   st.i[id] = v and RowText(v) or nil
   st.pt = st.pt or {}
   st.pt[id] = time()

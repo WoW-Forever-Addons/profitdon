@@ -124,9 +124,13 @@ function Sk.ToGrey(r, rank, cap)
   if not grey then return 0, 0 end
   local stop = min(grey, cap or grey)
   local n, pts = 0, 0
+  -- (25.12.2026) as Sk.Chance, what is the same for every level taken once: every recipe walks up to 300 levels
+  local yellow = Bands(r)
+  local C = ns.Crafts
+  local more = 1 + (C and C.LegacyPct and C.LegacyPct("Working Overtime") or 0) / 100
   for s = rank, stop - 1 do
-    local c = Sk.Chance(r, s)
-    if not c or c <= 0 then break end
+    local c = s < yellow and 1 or min(1, (grey - s) / (grey - yellow) * more)
+    if c <= 0 then break end
     n, pts = n + 1 / c, pts + 1
   end
   return ceil(n - 1e-9), pts
@@ -284,7 +288,9 @@ end
 local function IsRecipe(id) return ns.ItemClass(id) == 9 end
 Sk.IsRecipe = IsRecipe
 
+Sk.srcVer = 0 -- a source written down (Sk.RowsKept)
 local function Note(item, kind, id, name, extra)
+  Sk.srcVer = Sk.srcVer + 1
   ns.db.recipeSrc = type(ns.db.recipeSrc) == "table" and ns.db.recipeSrc or {}
   local t = ns.db.recipeSrc[item] or {}
   ns.db.recipeSrc[item] = t
@@ -477,6 +483,23 @@ function Sk.Rows(char, prof)
     return a.spell < b.spell
   end)
   return out, st
+end
+
+-- (25.12.2026) the same rows for every draw of the tab while nothing they are made of changed (every click worked all of
+-- them out anew)
+local keptRows, keptSt, keptKey
+function Sk.RowsKept(char, prof)
+  if ns.bagCacheOff then return Sk.Rows(char, prof) end
+  local Cr, P = ns.Crafts, ns.Prices
+  local rank, cap = Sk.Rank(char, prof)
+  local st = P.Store()
+  local key = table.concat({ tostring(char), tostring(prof), rank or -1, cap or -1, ns.dataVer, P.ver, P.StoreKey(), st and st.t or 0, ns.liveVer or 0,
+    Cr.unitVer, Cr.LiveEdge(), Sk.srcVer, ns.DE and ns.DE.ver or 0, ns.infoMiss or 0, floor(time() / 3600) }, "|")
+  if key ~= keptKey then
+    keptRows, keptSt = Sk.Rows(char, prof)
+    keptKey = key
+  end
+  return keptRows, keptSt
 end
 
 ---------------------------------------------------------------------------

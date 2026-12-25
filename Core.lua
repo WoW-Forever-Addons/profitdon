@@ -560,7 +560,8 @@ function ns.Touch(soft)
   if soft ~= true then ns.recVer = ns.recVer + 1 end
 end
 function ns.TouchSoft() ns.Touch(true) end
-function ns.ItemTouched(id) if id then ns.itemVer[id] = (ns.itemVer[id] or 0) + 1 end end
+ns.itemSeq = 0 -- any item's new price
+function ns.ItemTouched(id) if id then ns.itemVer[id] = (ns.itemVer[id] or 0) + 1 ns.itemSeq = ns.itemSeq + 1 end end
 function ns.TouchBags() ns.dataVer = ns.dataVer + 1 end
 ns.On("BAG_UPDATE_DELAYED", ns.TouchBags)
 ns.On("PLAYERBANKSLOTS_CHANGED", ns.TouchSoft)
@@ -589,6 +590,12 @@ function ns.Bags()
     for id, n in pairs(out) do bagSnap[id] = n end
   end
   return out
+end
+-- (25.12.2026) the snapshot itself, only to read (the craft lists took a copy of the bags for every recipe)
+function ns.BagsSeen()
+  if ns.bagCacheOff then return ns.Bags() end
+  if not (bagSnap and bagAt == Now()) then ns.Bags() end
+  return bagSnap
 end
 -- (21.11.2026, Ruckler: the tooltip with Shift read every bag slot on each build, about 5 times a second) how many of an
 -- item the bags hold, as ns.BagCount, from a snapshot kept until a bag event (BagsDirty) instead of one frame

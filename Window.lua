@@ -63,8 +63,26 @@ ns.WindowIsShop = IsShop -- (tests)
 local function ListKey(id) return "sl" .. tostring(id) end
 
 local SkillRows
-local function M(c) return c and Kit.Money(c) or "" end
-local function MS(c) return c and Kit.Money(c, { sign = true }) or "" end
+-- (25.12.2026) the same amounts at every draw: the text of an amount is kept (some thousand of them, then anew)
+local mText, sText, mN = {}, {}, 0
+local SIGN = { sign = true }
+local function TextForget()
+  for k in pairs(mText) do mText[k] = nil end
+  for k in pairs(sText) do sText[k] = nil end
+  mN = 0
+end
+local function Text(t, c, opts)
+  local s = t[c]
+  if not s then
+    if c ~= c then return Kit.Money(c, opts) end
+    if mN > 4000 then TextForget() end
+    s = Kit.Money(c, opts)
+    t[c], mN = s, mN + 1
+  end
+  return s
+end
+local function M(c) return c and Text(mText, c) or "" end
+local function MS(c) return c and Text(sText, c, SIGN) or "" end
 local function Pct(p) return p and (p .. " %") or "" end
 -- gold an hour of crafting: the profit of one craft over its time (steps on the way included); a recipe with a cooldown
 -- makes one per cooldown at most. nil without a time or a profit.
@@ -455,7 +473,7 @@ SkillRows = function(out)
     out[#out + 1] = { kind = "note", text = "Noch keine Berufe gelesen: mit dem Char einloggen und einmal das Berufsfenster öffnen." }
     return
   end
-  local rows, st = Sk.Rows(char, prof)
+  local rows, st = Sk.RowsKept(char, prof)
   for _, e in ipairs(rows) do
     -- (Daniel 16.11.2026: "zuerst in grün oder rot schreiben, ob das rezept bereits gelernt ist oder fehlt ... am ende geht es
     -- schnell unter") learned or missing leads the line
@@ -466,7 +484,7 @@ SkillRows = function(out)
     local learnCost = e.learn and e.learn.cost
     local it = Row(e.id, sub, { chance = floor(e.chance * 100 + 0.5) .. " %", crafts = e.crafts, per = e.perAll and MS(-e.perAll) or "",
       perv = e.perV and MS(-e.perV) or "", pera = e.perA and MS(-e.perA) or "",
-      learn = e.learn and (learnCost and M(learnCost) or e.learn.short or "?") or "gelernt", cost = M(e.cost) }, e, SkillTip(e),
+      learn = e.learn and (learnCost and M(learnCost) or e.learn.short or "?") or "gelernt", cost = M(e.cost) }, e, function() return SkillTip(e) end,
       { sv = { chance = e.chance, crafts = e.crafts, per = e.perAll and -e.perAll, perv = e.perV and -e.perV, pera = e.perA and -e.perA, learn = learnCost or (e.learn and 1e12 or 0), cost = e.cost } })
     it.active = Sk.sel and Sk.sel.char == char and Sk.sel.spell == e.spell or false
     out[#out + 1] = it
@@ -1852,12 +1870,13 @@ local function Place()
 end
 
 local function ChipCounts()
+  local bagN = #(ns.DE.BagList()) -- once a draw, it reads every bag slot
   for _, k in ipairs(SUBS[group] or {}) do
     local chip = W.chips:Chip(k)
     local n
     if k == "deah" or k == "vendor" then n = 0 for _, e in ipairs(ns.lists[KIND[k]] or {}) do if not e.gone then n = n + 1 end end end
     -- (Durchsicht 11.11.2026) the cheap counts on every chip, so a list with something to do shows it unopened
-    if k == "debag" then n = #(ns.DE.BagList())
+    if k == "debag" then n = bagN
     elseif k == "sell" then n = ns.SellWaiting()
     elseif k == "shop" then n = #ns.Skill.Plan() + #ns.Crafts.Tracked() + (ns.Crafts.sel and 1 or 0)
     elseif LISTKEY[k] then local l = ns.ShopLists.Get(LISTKEY[k]) n = l and #l.items or 0
@@ -1869,7 +1888,7 @@ local function ChipCounts()
     if chip then chip:SetCount((n and n > 0) and n or nil) end
   end
   -- the book tabs: a mark where something waits (to sell, to disenchant, under the vendor price)
-  local wait = { sell = ns.SellWaiting() > 0, de = #(ns.DE.BagList()) > 0, vendor = false }
+  local wait = { sell = ns.SellWaiting() > 0, de = bagN > 0, vendor = false }
   for _, e in ipairs(ns.lists.vendor or {}) do if not e.gone then wait.vendor = true break end end
   for _, t in ipairs(W.tabs or {}) do
     if t.SetAlert and wait[t.key] ~= nil then t:SetAlert(wait[t.key] and t.key ~= group) end
@@ -1954,7 +1973,17 @@ end
 
 ns.NameFn(Draw, "Window.lua Draw")
 ns.NameFn(DrawStatus, "Window.lua DrawStatus")
-function ns.Refresh() if W and W:IsShown() then ns.Perf("Hauptfenster " .. tostring(tab), ns.Try, Draw) end end
+-- (25.12.2026) a click or another tab drew the window twice, once with the old state (ns.Select says what changed) and once
+-- at its end: noDraw holds the first back
+local noDraw
+local function SelectQuiet(e, kind)
+  local was = noDraw
+  noDraw = true
+  local ok, err = pcall(ns.Select, e, kind)
+  noDraw = was
+  if not ok then error(err, 0) end
+end
+function ns.Refresh() if noDraw then return end if W and W:IsShown() then ns.Perf("Hauptfenster " .. tostring(tab), ns.Try, Draw) end end
 ns.NameFn(ns.Refresh, "Window.lua Refresh")
 -- (Daniel 16.11.2026: "ruckelig ... crafting auf, habe gecrafted und wollte in profitdon rumstöbern") the events of the
 -- game (bags, item data, the profession window) redraw the whole window: every craft did it, several times. They come
@@ -1978,7 +2007,7 @@ end
 
 local function SwitchTab(k)
   if not GROUP_OF[k] then return end
-  if k ~= tab then ns.Select(nil) W.msg = nil end
+  if k ~= tab then SelectQuiet(nil) W.msg = nil end
   tab, group = k, GROUP_OF[k]
   if k == "own" and ns.MyAuctions then ns.MyAuctions.Query() end
   ns.db.ui = ns.db.ui or {}
@@ -2082,7 +2111,7 @@ local function OnRowClick(it, button)
     -- (Daniel 25.12.2026: "manchmal will ich ein endprodukt direkt über die einkaufsliste kaufen") the head of an item of
     -- an own list is that item: the click searches it as its purchase row does
     W.headSel = nil
-    ns.Select(ns.ListItemRow(e), KIND[tab])
+    SelectQuiet(ns.ListItemRow(e), KIND[tab])
   elseif e and e.head then
     -- (08.11.2026) a recipe on the shopping list: selected, the bar sets its count (Skillen opens from the bar's button)
     local s = W.headSel
@@ -2091,7 +2120,7 @@ local function OnRowClick(it, button)
     W.qtyHead = nil
   elseif e and KIND[tab] then
     if W then W.headSel = nil end
-    ns.Select(e, KIND[tab])
+    SelectQuiet(e, KIND[tab])
   elseif e and tab == "own" then
     local A = ns.MyAuctions
     A.sel = (A.sel ~= e.auc) and e.auc or nil
@@ -2528,6 +2557,8 @@ function ns.WindowPrewarm()
   elseif PROF_MODE[tab] and Cr.ViewProf() then
     Cr.ProfRowsSoon(Cr.ViewProf(), PROF_MODE[tab])
   end
+  -- (25.12.2026) the two lists of the own recipes too, whatever tab opens first
+  Cr.RowsSoon("vendor") Cr.RowsSoon("ah")
 end
 ns.On("PLAYER_LOGIN", function() ns.After(15, ns.WindowPrewarm) end)
 
@@ -2680,6 +2711,7 @@ end
 -- (08.11.2026) the lists in slices (Scan.lua ComputeLater), not 268000 auctions in one frame
 function ns.OptionChanged()
   ns.Touch()
+  TextForget()
   -- (21.11.2026, Ruckler) the tooltip's kept values (Disenchant.lua DE.TipValue, History.lua H.Info) go
   if ns.DE then ns.DE.ver = (ns.DE.ver or 0) + 1 end
   if ns.History and ns.History.Bump then ns.History.Bump() end

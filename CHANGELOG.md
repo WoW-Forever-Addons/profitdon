@@ -1,5 +1,10 @@
 # Profitdon
 
+## 0.2.92
+- Listen unter Herstellen rechnen deutlich schneller, mit denselben Ergebnissen: Preise und Herstellwege werden einmal für alle Rezepte ermittelt statt für jedes neu.
+- Die Listen "Für Händler" und "AH" werden nach dem Login im Hintergrund vorbereitet und stehen beim Öffnen des Fensters bereit. Gold je Stunde ist damit schon vor dem ersten Öffnen aktuell.
+- Reiterwechsel und Klicks auf eine Zeile zeichnen das Fenster nur noch einmal. "Skillen" baut die Tooltips erst, wenn du mit der Maus darauf zeigst.
+
 ## 0.2.91
 - Gewinn im AH: Was beim ersten Einstellen nicht weggeht, zählt jetzt als erneut eingestellt (bis zu fünfmal, mit Einstellgebühr) statt als zum Händlerpreis verkauft. Arkanitbarren und andere teure Ware standen dadurch im Minus, obwohl die Mats billiger waren als der Verkaufspreis.
 - Listen: Nach einem neuen Preis oder einem Kauf wird nur noch neu gerechnet, was davon abhängt. Bei offenem Fenster und außerhalb des Kampfes bekommt die Rechnung mehr Zeit je Bild.

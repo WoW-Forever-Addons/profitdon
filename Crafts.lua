@@ -268,6 +268,7 @@ end
 -- ist? ansonsten ausgegraut? mit tooltip", "das gleiche, wenn erkannt ist, dass der charakter verzauberer ist" und
 -- Boosted Disenchanting) what the two marks over the lists say: { key, on, icon, title, lines } each. Nothing new is
 -- read here: Master Chef as last read from the Legacy tree, the buff as Disenchant.lua sees it on the character.
+Cr.unitVer = 0 -- counts what changes the ways to make a mat (Kept, below)
 Cr.CHEF_ICON, Cr.DE_ICON, Cr.ENCHANTING = "Interface\\Icons\\INV_Misc_Food_15", "Interface\\Icons\\INV_Enchant_Disenchant", 333
 function Cr.Perks()
   local c, cook = Cr.Chef()
@@ -344,7 +345,7 @@ function Cr.CountCreated(item, n)
   local y = ns.db.yieldsAll and ns.db.yieldsAll[c.spell]
   if type(y) == "table" then
     y.units = y.units + n
-    if y.casts == YIELD_MIN then if Cr.ResetMakes then Cr.ResetMakes() end end
+    if y.casts == YIELD_MIN then if Cr.ResetMakes then Cr.ResetMakes() end elseif y.casts > YIELD_MIN then Cr.UnitTouched() end
   end
 end
 
@@ -482,6 +483,7 @@ function Cr.CastTime(spell)
   if not ms and GetSpellInfo then ms = select(4, ns.Call(GetSpellInfo, spell)) end
   ms = tonumber(ms)
   if ms and ms > 0 then return ms / 1000 end
+  if not ms and Cr.KeptShort then Cr.KeptShort() end -- the game has not loaded the spell yet: asked again soon
 end
 ns.On("UNIT_SPELLCAST_START", function(_, unit, _, spell)
   if unit ~= "player" or not (spell and ns.CRAFTS and ns.CRAFTS[spell] or Cr.Recipe(spell or 0)) then return end
@@ -489,7 +491,9 @@ ns.On("UNIT_SPELLCAST_START", function(_, unit, _, spell)
   s, e = tonumber(s), tonumber(e)
   if s and e and e > s then
     ns.db.castTimes = ns.db.castTimes or {}
+    local was = ns.db.castTimes[spell]
     ns.db.castTimes[spell] = math.floor((e - s) / 100 + 0.5) / 10
+    if was ~= ns.db.castTimes[spell] then Cr.UnitTouched() end
   end
 end)
 -- the seconds of one craft with the crafts of the reagents made here on the way (as the price counts them: made when
@@ -616,6 +620,7 @@ function Cr.Read(force, pause)
     end
   end
   c.t = time()
+  Cr.UnitTouched()
   ns.Fact("craftRead", ("%d Berufe, %d neue Rezepte"):format(#skills, found))
   if found > 0 then ns.Touch() end -- new recipes: the kept lists are worked out anew
   if found > 0 and ns.Refresh then ns.Refresh() end
@@ -804,7 +809,8 @@ local makes, craftItems
 -- (25.12.2026) every item the reckoning of a recipe can read: its product, its mats and what any recipe makes them of. Its
 -- stamp changes only with a new price of one of them or when the live price of one runs out (P.LIVE_AGE).
 local needs = {}
-function Cr.ResetMakes() makes, needs = nil, {} end
+local byProf -- [profession] = spells (Cr.ProfRows; every profession walked through all recipes)
+function Cr.ResetMakes() makes, needs, byProf = nil, {}, nil Cr.unitVer = (Cr.unitVer or 0) + 1 end
 local function Needs(r)
   local l = needs[r.spell]
   if l and l.r == r then return l end
@@ -822,13 +828,18 @@ local function Needs(r)
   if type(r.spell) == "number" then needs[r.spell] = l end
   return l
 end
+local Kept -- below: what is kept while no price changed
 function Cr.ItemStamp(r)
+  local stamps = not ns.bagCacheOff and Kept().stamps
+  if stamps and stamps[r] then return stamps[r] end
   local sum, live = 0, 0
   for _, id in ipairs(Needs(r)) do
     sum = sum + (ns.itemVer[id] or 0)
     if ns.liveBook and ns.liveBook[id] and ns.Prices.Live(id) then live = live + 1 end
   end
-  return sum .. ":" .. live
+  local s = sum .. ":" .. live
+  if stamps then stamps[r] = s end
+  return s
 end
 -- (24.11.2026, Runde 5) every item a recipe makes or takes (the data's and the learned ones): what of the bags the craft
 -- lists can depend on (MemoKey, Cr.BagSig). Read once after the login as a job ("Rezeptdaten", pause between recipes:
@@ -1021,7 +1032,9 @@ function Cr.SetGoldHour(rows)
   end
   ns.db.goldHour = type(ns.db.goldHour) == "table" and ns.db.goldHour or {}
   if best then best.t = time() end
+  local was = ns.db.goldHour[ns.Realm()]
   ns.db.goldHour[ns.Realm()] = best
+  if (type(was) == "table" and was.g or 0) ~= (best and best.g or 0) then Cr.UnitTouched() end
 end
 -- the gold of sec seconds of casting
 function Cr.TimeGold(sec)
@@ -1069,8 +1082,55 @@ local function Unit(id, depth, seen)
   return nil
 end
 
+-- (Daniel 25.12.2026: "schneller ... bis du nichts mehr rausholen kannst") what a mat costs and how it is best had was
+-- worked out anew for every count of every recipe tried (a shopping list each). Kept now over all lists while nothing it
+-- is made of changed: recipes, options, vendor prices (ns.recVer), the scan (P.allVer, the store), one item's price
+-- (ns.itemSeq), yields, learned recipes, cast times (Cr.unitVer), the gold of an hour, and until the next live price runs
+-- out; with TSM in use 30 s at most. A set of its own for each profession or character assumed. The tests (their data
+-- changes without events) keep nothing.
+local kept = {}
+function Cr.UnitTouched() Cr.unitVer = (Cr.unitVer or 0) + 1 end
+function Kept()
+  local k, P, now = kept, ns.Prices, time()
+  if k.rec ~= ns.recVer or k.all ~= P.allVer or k.seq ~= ns.itemSeq or k.unit ~= Cr.unitVer or k.store ~= P.storeSeq
+    or k.book ~= ns.liveBook or now >= k.till or now < k.from then
+    local till = now + (P.TSMReady() and 30 or 3600)
+    for _, b in pairs(ns.liveBook or {}) do
+      local e = (b.t or 0) + P.LIVE_AGE + 1
+      if e > now and e < till then till = e end
+    end
+    local g, h = Cr.GoldHour()
+    if h and h.t + 3 * 86400 > now then till = math.min(till, h.t + 3 * 86400) end
+    P.StoreKey() -- the zone is asked here (it may count as new, P.storeSeq)
+    k = { rec = ns.recVer, all = P.allVer, seq = ns.itemSeq, unit = Cr.unitVer, store = P.storeSeq, book = ns.liveBook, till = till, from = now,
+      g = g or 0, sets = {}, vendor = {}, stamps = {} }
+    kept = k
+  end
+  return k
+end
+function Cr.KeptShort() if kept.till then kept.till = math.min(kept.till, time() + 30) end end
+local function KeptSet()
+  local k = Kept()
+  local s = k.set
+  local a, b, c = Cr.assume, Cr.assumeChar, Cr.anyChar or false
+  if s and s.a == a and s.b == b and s.c == c then return s, k end
+  local key = tostring(a) .. "|" .. tostring(b) .. "|" .. tostring(c)
+  s = k.sets[key]
+  if not s then s = { a = a, b = b, c = c, unit = {}, route = {}, gold = {}, plain = {}, tree = {}, avg = {} } k.sets[key] = s end
+  k.set = s
+  return s, k
+end
+-- the vendor's price of a unit
+local function VendorUnit(id)
+  if ns.bagCacheOff then return ns.Prices.VendorUnit(id) end
+  local t = Kept().vendor
+  local v = t[id]
+  if v == nil then v = ns.Prices.VendorUnit(id) or false t[id] = v end
+  return v or nil
+end
+
 function Cr.ReagentUnit(id)
-  local c = Cr.cache
+  local c = not ns.bagCacheOff and KeptSet().unit or Cr.cache
   if c and c[id] then return unpack(c[id], 1, 7) end
   local res = { Unit(id, 0, {}) }
   if c then c[id] = res end
@@ -1111,7 +1171,7 @@ function Cr.Value(r)
   end
   local g = ns.DE.Group(r.item)
   if g then
-    local ev = ns.DE.Value(g)
+    local ev = ns.bagCacheOff and ns.DE.Value(g) or not ns.bagCacheOff and ns.DE.TipValue(g)
     if ev then v.group, v.de = g, math.floor(ev * count + 0.5) v.deProfit = v.de - cost v.deRoi = D.ROI(v.deProfit, cost) end
   end
   return v
@@ -1297,7 +1357,7 @@ Cr.MemoReset = function() memo = {} end
 -- herstellen können?") second and third value: what the mats alone allow, and the free normal slots when the room is
 -- what limits (nil otherwise); the window says which of the two it is
 function Cr.MaxCraft(v)
-  local bags = ns.Bags()
+  local bags = ns.BagsSeen()
   local n = math.huge
   for _, g in ipairs(v.r.reag) do n = math.min(n, math.floor((bags[g[1]] or 0) / g[2])) end
   if n == math.huge then n = 0 end
@@ -1365,6 +1425,7 @@ end
 -- or three looks instead of 20); kept while the key holds (the bags as Cr.BagSig reads them, prices, recipes) up to 60 s,
 -- 5 s while a stack size is unsure (and in the tests, their bags change without events).
 local roomCache = {}
+local PlainMats, StepSum -- below: the mats of a recipe with nothing made on the way, the sum of one with steps
 function Cr.RoomForget() roomCache = {} end -- (tests)
 -- (Daniel 25.11.2026) tidy: the bags as if tidied up (ns.TidySlots): nothing held but what always comes along, every mat
 -- bought (the caller sets shopNoHave); for Gold/30 min and Gold/h (Cr.Run), the shopping list keeps the bags as they are
@@ -1373,10 +1434,11 @@ function Cr.RoomCrafts(r, pause, tidy)
   local tidyAll, tidyN
   if tidy then tidyAll, tidyN = ns.TidySlots() end
   local free = tidy and tidyAll or ns.FreeSlots()
-  local bags = tidy and {} or ns.Bags()
+  local bags = tidy and {} or ns.BagsSeen()
+  local plain = PlainMats(r) -- all mats bought: their prices do not change the room
   local st0 = ns.Prices.Store()
   local rec = tidy and ns.db.shopNoHave -- nothing of the bags, the mail or the bank counts then
-  local sig = { r.spell, free, tidy and ("t" .. tidyN) or (ns.NormalBags()), rec and ("r" .. ns.recVer) or ns.coreVer or 0, rec and "" or Cr.BagSig(), ns.Prices.allVer, Cr.ItemStamp(r), st0 and st0.t or 0,
+  local sig = { r.spell, free, tidy and ("t" .. tidyN) or (ns.NormalBags()), rec and ("r" .. ns.recVer) or ns.coreVer or 0, rec and "" or Cr.BagSig(), plain and "p" or ns.Prices.allVer, plain and "" or Cr.ItemStamp(r), plain and 0 or st0 and st0.t or 0,
     ns.db.shopNoHave and 1 or 0, tostring(Cr.assume), tostring(Cr.assumeChar) }
   for _, g in ipairs(r.reag) do sig[#sig + 1] = bags[g[1]] or 0 end
   sig[#sig + 1] = bags[r.item] or 0
@@ -1386,8 +1448,10 @@ function Cr.RoomCrafts(r, pause, tidy)
   if c and c.key == key and GetTime() - c.at < ((c.unsure or ns.bagCacheOff) and 5 or rec and 1800 or 60) then return c.n, c.unsure end
   local guess = c and c.n
   local unsure, named = {}, {}
+  local stk = {}
   local function St(id, dflt)
-    local s = ns.Stack(id)
+    local s = stk[id]
+    if s == nil then s = ns.Stack(id) or false stk[id] = s end
     if not s then
       if not named[id] then named[id] = true unsure[#unsure + 1] = ns.ItemInfo(id) or ("Item " .. id) end
       return dflt
@@ -1397,7 +1461,16 @@ function Cr.RoomCrafts(r, pause, tidy)
   local function slots(id, n, dflt) return n > 0 and math.ceil(n / St(id, dflt)) or 0 end
   -- the slots the list's mats fill now (they go as the crafting goes)
   local held = 0
-  local list1 = Cr.ShoppingList({ { r = r, runs = 1 } })
+  local list1
+  -- (25.12.2026) tidied up nothing is held and nothing freed: the slots of one craft's mats are all that is asked of it
+  if tidy then
+    local done, _, _, _, rows = StepSum(r, 1)
+    if done then
+      list1 = {}
+      for i = 1, rows.n do list1[i] = { id = rows[i], total = rows[-i], src = "ah" } end
+    end
+  end
+  list1 = list1 or Cr.ShoppingList({ { r = r, runs = 1 } }, nil, true)
   local ids = {}
   for _, e in ipairs(list1) do if not e.alt and not e.head then ids[e.id] = true end end
   for id in pairs(ids) do held = held + slots(id, bags[id] or 0, 20) end
@@ -1414,7 +1487,22 @@ function Cr.RoomCrafts(r, pause, tidy)
     if pause then pause() end
     Cr.roomLooks = (Cr.roomLooks or 0) + 1 -- (tests, bench)
     local start, startN = 0, 0
-    for _, e in ipairs(Cr.ShoppingList({ { r = r, runs = n } })) do
+    if plain then
+      for i = 1, #plain do
+        local s = slots(plain[i].id, plain[i].n * n, 20)
+        start = start + s
+        if not ns.FitsReagentBag(plain[i].id) then startN = startN + s end
+      end
+    else
+    local done, _, _, _, rows = StepSum(r, n)
+    if done then
+      for i = 1, rows.n do
+        local s = slots(rows[i], rows[-i], 20)
+        start = start + s
+        if not ns.FitsReagentBag(rows[i]) then startN = startN + s end
+      end
+    else
+    for _, e in ipairs(Cr.ShoppingList({ { r = r, runs = n } }, nil, true)) do
       if not e.alt and not e.head then
         -- a made step holds what is in the bags of it now; its mats are rows of their own
         local amount = e.src == "craft" and (e.held or 0) or e.total
@@ -1423,6 +1511,8 @@ function Cr.RoomCrafts(r, pause, tidy)
         -- (Daniel 16.11.2026, "Platz für 620", 480 Hot Spices fitted) what is no reagent for the game needs normal slots
         if not ns.FitsReagentBag(e.id) then startN = startN + s end
       end
+    end
+    end
     end
     local finish = math.ceil((haveR + Cr.Upper(r, n)) / stackR) - math.ceil(haveR / stackR)
     -- (Daniel 16.11.2026, 320 Bronze Framework bought, bags full: "lag es an mir?") with every mat in, two slots must
@@ -1564,7 +1654,20 @@ local function RouteBy(id, can)
   end
   return best, via or any
 end
-local function Route(id) return RouteBy(id, CanMake) end
+local function Route(id)
+  if ns.bagCacheOff then return RouteBy(id, CanMake) end
+  local t = KeptSet().route
+  local e = t[id]
+  if not e then e = { RouteBy(id, CanMake) } t[id] = e end
+  return e[1], e[2]
+end
+-- the gold of the casting time of one unit made with r (its steps on the way included)
+local function MadeGold(r)
+  local t = not ns.bagCacheOff and KeptSet().gold
+  local g = t and t[r]
+  if not g then g = Cr.TimeGold((Cr.Time(r) or 0) / Cr.Avg(r)) if t then t[r] = g end end
+  return g
+end
 Cr.Route = Route
 -- the same with the learned recipes on a cooldown when no other makes it (Arcanite Bar, Mooncloth). By itself the list
 -- never makes a reagent that way (Gold Core, 11.11.2026), it shows the way and takes it when chosen. Third value: true
@@ -1658,7 +1761,9 @@ local function Tally(rows, from, to)
   return cost, short, live, held, way
 end
 
-function Cr.ShoppingList(entries, grouped)
+-- lean (25.12.2026): only what the sums and the room need (Tally, Cr.RoomCrafts): no rows of the other way, no price
+-- limits, no words for the window; the same amounts, sources and costs
+function Cr.ShoppingList(entries, grouped, lean)
   local out = {}
   local groups = {}
   local function collect(list)
@@ -1691,6 +1796,7 @@ function Cr.ShoppingList(entries, grouped)
   -- (Daniel 14.11.2026: "dritten schalter für briefkasten", then "nur einen schalter ... egal welcher quelle") off: the mail does not count
   if not ns.db.shopNoHave then for id, w in pairs(ns.OnWay()) do wayLeft[id] = w.q end end
   local base = grouped and 1 or 0
+  local cacheBefore = Cr.cache
   Cr.cache = {}
   -- (Durchsicht 11.11.2026, Gold Core: 1000 Iron Bar bought for a step that could not be made) every row says what it is
   -- for: e.forItem (the recipe's result), e.forVia (the reagent made on the way it goes into, nil: straight into the
@@ -1705,12 +1811,13 @@ function Cr.ShoppingList(entries, grouped)
     local P = ns.Prices
     local from = taken[id] or 0
     taken[id] = from + need
-    local all = P.Buy(id, from + need)
-    local unit = all
     local tAll, short, src = P.BuyTotal(id, from + need)
+    -- (as P.Buy, which would ask for the same sum again)
+    local all = from + need > 20 and tAll and tAll > 0 and math.max(1, math.ceil(tAll / (from + need))) or P.Buy(id, from + need)
+    local unit = all
     local limit -- the price limit of the row stays that of the scan (the live price must not lift its own limit)
     -- (25.12.2026) up to 20 units the row said "live" and showed the old scan's price, and its limit then refused the offers
-    if src == "live" then
+    if src == "live" and not lean then
       limit = from + need <= 20 and all or P.Buy(id, 20)
       local s1 = from + need > 20 and P.BuyTotal(id, from + need, nil, true)
       local s0 = s1 and from > 0 and P.BuyTotal(id, from, nil, true) or 0
@@ -1732,7 +1839,7 @@ function Cr.ShoppingList(entries, grouped)
       if offers and from + need > offers then short = true end
     end
     -- (Daniel 24.11.2026: "icebreaker ist bei einer suche gar nicht im ah") a fresh search found no offer at all
-    local b = P.Live(id)
+    local b = not lean and P.Live(id)
     return unit, short and true or false, src == "live", (b and not b.rows[1]) and true or false, limit
   end
   -- (25.12.2026) what need units cost made with r: the mats at the amount they take, what the bags and the mailbox hold for
@@ -1745,7 +1852,7 @@ function Cr.ShoppingList(entries, grouped)
       local n2 = math.max(0, g[2] * crafts - held)
       if s2 == "ah" and n2 > 20 then
         u = ns.Prices.Buy(g[1], (taken[g[1]] or 0) + n2) or u
-        local vu = ns.Prices.VendorUnit(g[1])
+        local vu = VendorUnit(g[1])
         if vu and u and vu < u then u = vu end
       end
       if not u and n2 > 0 then return nil end
@@ -1783,7 +1890,7 @@ function Cr.ShoppingList(entries, grouped)
       if r then readyEach = each elseif src ~= "craft" then ready = false end
       if src == "craft" then
         readyEach = readyEach or unit
-        local vu = ns.Prices.VendorUnit(id)
+        local vu = VendorUnit(id)
         if vu then src, unit, via = "vendor", vu, nil else src, unit, via = "ah", ns.Prices.Buy(id, math.max(1, need)), nil end
       end
     end
@@ -1805,7 +1912,7 @@ function Cr.ShoppingList(entries, grouped)
     -- (Durchsicht 15.11.2026) at the depth limit a made reagent is not opened any more: it stood there as "make" without
     -- mats and cost nothing (long chains, leather). It is bought there: vendor or AH, without a price the list has none.
     if src == "craft" and depth >= 3 + base then
-      local vu = ns.Prices.VendorUnit(id)
+      local vu = VendorUnit(id)
       if vu then src, unit, via = "vendor", vu, nil else src, unit, via = "ah", ns.Prices.Buy(id, 20), nil end
       chosen = false
     end
@@ -1822,24 +1929,37 @@ function Cr.ShoppingList(entries, grouped)
       if at then
         local sum = MadeSum(r, need)
         local made = sum and sum / need
-        local sec = (Cr.Time(r) or 0) / Cr.Avg(r)
-        if made and made + Cr.TimeGold(sec) < at then src, unit, via = "craft", each, r
+        if made and made + MadeGold(r) < at then src, unit, via = "craft", each, r
         elseif made and src == "craft" and at < made and AhHas(id, (taken[id] or 0) + need) then src, unit, via = "ah", at, nil end
       end
     end
     -- (25.12.2026) vendor or AH too: 500 Coarse Thread at 60c in the AH stood on the list, the vendor sells it at 10c (20
     -- units were cheaper in the AH)
     if src == "ah" and need > 20 then
-      local vu = ns.Prices.VendorUnit(id)
+      local vu = VendorUnit(id)
       local at = vu and ns.Prices.Buy(id, (taken[id] or 0) + need)
       if at and vu <= at then src, unit, via = "vendor", vu, nil end
     end
-    local timeBuy = src == "ah" and select(7, Cr.ReagentUnit(id)) or nil
+    local timeBuy = not lean and src == "ah" and select(7, Cr.ReagentUnit(id)) or nil
     local short, live, none, limU
     if src == "ah" and need > 0 then
       local u
       u, short, live, none, limU = AhPrice(id, need)
       unit = u or unit
+    end
+    if lean then
+      out[#out + 1] = { id = id, total = total, held = held, way = way > 0 and way or nil, need = need,
+        src = need == 0 and (way > 0 and "mail" or "stock") or src, cost = (src ~= "craft" and unit) and unit * need or nil, short = short, live = live }
+      if need > 0 and src == "craft" and via and depth < 3 + base then
+        local crafts = math.ceil(need / Cr.Avg(via))
+        for _, g in ipairs(via.reag) do
+          local u, s2, _, _, via2 = Cr.ReagentUnit(g[1])
+          add(g[1], g[2] * crafts, depth + 1, u, s2 or "ah", via2, id)
+        end
+        local over = crafts * (via.min or via.count or 1) - need
+        if over > 0 and not fixedNow then spare[id] = (spare[id] or 0) + over end
+      end
+      return
     end
     local e = { id = id, total = total, held = held, way = way > 0 and way or nil, need = need, depth = depth, src = need == 0 and (way > 0 and "mail" or "stock") or src, extra = extra > 0 and extra or nil, unit = unit,
       cost = (src ~= "craft" and unit) and unit * need or nil, maxUnit = unit and math.max((limU or unit) + 2, math.ceil((limU or unit) * 1.25)) or nil, via = via,
@@ -1912,6 +2032,7 @@ function Cr.ShoppingList(entries, grouped)
     if head then head.cost, head.short, head.live, head.held, head.way = Tally(out, first, #out) head.tallied = true end
   end
   Cr.cache = nil
+  if cacheBefore and not ns.bagCacheOff then Cr.cache = cacheBefore end
   Cr.anyChar = anyBefore
   return out
 end
@@ -1934,9 +2055,205 @@ function Cr.CraftWorth(r, mode)
   return math.max(vendor, ah or 0) > 0 and math.max(vendor, ah or 0) or nil
 end
 
-local function ListCost(r, n)
-  return Tally(Cr.ShoppingList({ { r = r, runs = n } }))
+-- (25.12.2026) a recipe whose mats are all bought (vendor or AH, none of them made by a known recipe, none chosen
+-- otherwise): the cost of n crafts is a sum over its mats, no list. Only with shopNoHave (nothing counts as there); false
+-- when the list has to say it.
+function PlainMats(r)
+  if ns.bagCacheOff or not ns.db.shopNoHave then return false end
+  local s = KeptSet()
+  local p = s.plain[r]
+  if p ~= nil then return p end
+  p = {}
+  local seen = {}
+  for _, g in ipairs(r.reag) do
+    local id = g[1]
+    local u, src = Cr.ReagentUnit(id)
+    local _, via = Route(id)
+    if seen[id] or src == "craft" or not u or (src == "ah" and via) or Cr.BuyReady(id) or Cr.MakeSelf(id) then p = false break end
+    seen[id] = true
+    p[#p + 1] = { id = id, n = g[2], unit = u, ah = src == "ah", vendor = VendorUnit(id) }
+  end
+  if p and not p[1] then p = false end
+  s.plain[r] = p
+  return p
 end
+local function PlainCost(p, n)
+  local P = ns.Prices
+  local cost, short, live = 0, false, false
+  for i = 1, #p do
+    local m = p[i]
+    local need = m.n * n
+    local unit = m.unit
+    if m.ah then
+      local tot, sh, src = P.BuyTotal(m.id, need)
+      local at = need > 20 and tot and tot > 0 and math.max(1, math.ceil(tot / need)) or P.Buy(m.id, need)
+      if need > 20 and m.vendor and at and m.vendor <= at then unit = m.vendor
+      else
+        if src == "live" and tot and tot > 0 then at = math.max(1, math.ceil(tot / need)) end
+        unit = at or unit
+        if src == "live" then live = true
+        elseif not sh then
+          local row = P.Row(nil, m.id)
+          if row and need > row[3] then sh = true end
+        end
+        if sh then short = true end
+      end
+    end
+    cost = cost + unit * need
+  end
+  return cost, short, live, false, false
+end
+
+-- (25.12.2026) the same for a recipe with steps on the way: Cr.ShoppingList's reckoning (its function add) for one recipe
+-- with nothing counted as there, without its rows. Whoever changes the one changes the other; the tests hold both against
+-- each other. Returns false when the list has to say it, else cost (nil without a price), short, live; rid and rtot get
+-- the items bought and their amounts (Cr.RoomCrafts), rid.n how many.
+local ssTaken, ssSpare, ssRows = {}, {}, { n = 0 }
+local ssSet, ssVendor, ssCost, ssShort, ssLive
+local function VendorOf(id)
+  local v = ssVendor[id]
+  if v == nil then v = VendorUnit(id) or false end
+  return v or nil
+end
+local function UnitOf(id)
+  local e = ssSet.unit[id]
+  if not e then Cr.ReagentUnit(id) e = ssSet.unit[id] end
+  return e
+end
+local function AvgOf(r)
+  local a = ssSet.avg[r]
+  if not a then a = Cr.Avg(r) ssSet.avg[r] = a end
+  return a
+end
+local function StepMade(r, need)
+  local crafts, sum = math.ceil(need / AvgOf(r)), 0
+  for _, g in ipairs(r.reag) do
+    local e = UnitOf(g[1])
+    local u, n2 = e[1], g[2] * crafts
+    if e[2] == "ah" and n2 > 20 then
+      u = ns.Prices.Buy(g[1], (ssTaken[g[1]] or 0) + n2) or u
+      local vu = VendorOf(g[1])
+      if vu and u and vu < u then u = vu end
+    end
+    if not u then return nil end
+    sum = sum + u * n2
+  end
+  return sum
+end
+local function StepAdd(id, total, depth)
+  local e, P = UnitOf(id), ns.Prices
+  local unit, src, via = e[1], e[2] or "ah", e[5]
+  local need = total
+  local sp = ssSpare[id]
+  if sp then
+    local extra = math.min(total, sp)
+    ssSpare[id] = sp - extra
+    need = total - extra
+  end
+  if src == "craft" and depth >= 3 then
+    local vu = VendorOf(id)
+    if vu then src, unit, via = "vendor", vu, nil else src, unit, via = "ah", P.Buy(id, 20), nil end
+  end
+  local before = ssTaken[id] or 0
+  local at20 -- the AH's price of a unit at this amount, asked once
+  if need > 20 and (src == "ah" or src == "craft") then
+    if depth < 3 then
+      local each, r
+      if src == "craft" then each, r = unit, via else
+        local w = ssSet.route[id]
+        if w then each, r = w[1], w[2] else each, r = Route(id) end
+      end
+      at20 = each and r and P.Buy(id, before + need)
+      if at20 then
+        local sum = StepMade(r, need)
+        local made = sum and sum / need
+        if made and made + (ssSet.gold[r] or MadeGold(r)) < at20 then src, unit, via = "craft", each, r
+        elseif made and src == "craft" and at20 < made then
+          -- the AH must have the amount (as AhHas of the list)
+          local b = P.Live(id)
+          local tot, sh = P.BuyTotal(id, before + need)
+          local row = P.Row(nil, id)
+          if not (b and not b.rows[1]) and not (tot and sh) and not (not tot and row and before + need > row[3]) then src, unit, via = "ah", at20, nil end
+        end
+      end
+    end
+    if src == "ah" then
+      local vu = VendorOf(id)
+      local at = vu and (at20 or P.Buy(id, before + need))
+      if at and vu <= at then src, unit, via = "vendor", vu, nil end
+    end
+  end
+  if src == "craft" then
+    if need > 0 and via and depth < 3 then
+      local crafts = math.ceil(need / AvgOf(via))
+      for _, g in ipairs(via.reag) do StepAdd(g[1], g[2] * crafts, depth + 1) end
+      local over = crafts * (via.min or via.count or 1) - need
+      if over > 0 then ssSpare[id] = (ssSpare[id] or 0) + over end
+    end
+    return
+  end
+  local k = ssRows.n + 1
+  ssRows.n, ssRows[k], ssRows[-k] = k, id, total
+  if need <= 0 then return end
+  if src == "ah" then
+    local n = before + need
+    ssTaken[id] = n
+    local tAll, short, how = P.BuyTotal(id, n)
+    local all = tAll and tAll > 0 and (n > 20 or how == "live") and math.max(1, math.ceil(tAll / n)) or P.Buy(id, n)
+    local u = all
+    if before > 0 and all then
+      local tBefore = tAll and P.BuyTotal(id, before)
+      if tBefore then u = math.max(all, math.ceil((tAll - tBefore) / need))
+      else
+        local b = P.Buy(id, before)
+        if b then u = math.max(all, math.ceil((all * n - b * before) / need)) end
+      end
+    end
+    if how == "live" then ssLive = true
+    elseif not short then
+      local row = P.Row(nil, id)
+      if row and n > row[3] then short = true end
+    end
+    if short then ssShort = true end
+    unit = u or unit
+  end
+  if not unit then ssCost = nil elseif ssCost then ssCost = ssCost + unit * need end
+end
+function StepSum(r, n)
+  if ns.bagCacheOff or not ns.db.shopNoHave then return false end
+  local k0
+  ssSet, k0 = KeptSet()
+  ssVendor = k0.vendor
+  local tree = ssSet.tree[r]
+  if tree == nil then
+    tree = true
+    local seen = {}
+    for _, g in ipairs(r.reag) do if seen[g[1]] then tree = false end seen[g[1]] = true end -- a mat named twice
+    local b, m = ns.db.buyReady, ns.db.makeSelf
+    if type(b) == "table" and next(b) or type(m) == "table" and next(m) then
+      for _, id in ipairs(Needs(r)) do if Cr.BuyReady(id) or Cr.MakeSelf(id) then tree = false break end end
+    end
+    ssSet.tree[r] = tree
+  end
+  if not tree then return false end
+  for k in pairs(ssTaken) do ssTaken[k] = nil end
+  for k in pairs(ssSpare) do ssSpare[k] = nil end
+  ssRows.n, ssCost, ssShort, ssLive = 0, 0, false, false
+  n = max1(n)
+  for _, g in ipairs(r.reag) do StepAdd(g[1], g[2] * n, 0) end
+  return true, ssCost, ssShort, ssLive, ssRows
+end
+
+local function ListCost(r, n)
+  local p = PlainMats(r)
+  if p then return PlainCost(p, n) end
+  local done, cost, short, live = StepSum(r, n)
+  if done then if not cost then return nil end return cost, short, live, false, false end
+  return Tally(Cr.ShoppingList({ { r = r, runs = n } }, nil, true))
+end
+-- (tests) which way the sum went, then the sum
+function Cr.ListCost(r, n) return PlainMats(r) and "plain" or StepSum(r, n) and "steps" or "list", ListCost(r, n) end
+Cr.TallyOf = Tally
 
 -- (Durchsicht 15.11.2026) what n crafts bring, one reckoning for ProfitAt and Breakeven: for the AH with demand numbers
 -- what the demand takes at the expected AH value and the rest at the vendor (Breakeven counted every piece at the full
@@ -2095,7 +2412,8 @@ end
 -- time and the room count k times (the vendor empties the bags in between), the AH prices go on into the dearer offers.
 -- Returns { n, gain, limit = "Zeit" | "Platz" | "Preis" | "Abklingzeit", sec } or nil without a price.
 function Cr.RunSec() return math.max(60, (ns.Opt("runMin") or 30) * 60) end
-function Cr.Run(v, k)
+-- pre: { room, be } worked out just before (Cr.RunsOf)
+function Cr.Run(v, k, pre)
   if not (v and v.r) then return nil end
   k = k or 1
   local r = v.r
@@ -2110,9 +2428,9 @@ function Cr.Run(v, k)
     local t = v.time and v.time > 0 and v.time or Cr.CastTime(r.spell)
     if t and t > 0 then caps[#caps + 1] = { math.floor(Cr.RunSec() * k / t), "Zeit" } end
     -- (Daniel 25.11.2026) the room of the tidied bags (Cr.RoomCrafts tidy), every mat bought
-    local room = Cr.RoomCrafts(r, nil, true)
+    local room = pre and pre.room or Cr.RoomCrafts(r, nil, true)
     if room then caps[#caps + 1] = { math.floor(room * k), "Platz" } end
-    local be = Cr.Breakeven(r, "vendor", nil, true)
+    local be = pre and pre.be or Cr.Breakeven(r, "vendor", nil, true)
     if not be then return nil end
     caps[#caps + 1] = { be.best or 0, "Preis" }
     local n, limit = math.huge, nil
@@ -2129,22 +2447,24 @@ end
 -- v.run (one run), v.runH (the runs of an hour, Gold/h); a failure leaves them nil and the list stands (ns.Try reports it)
 -- (24.11.2026) pause: inside a job a slice may end before each run (up to 38 ms a recipe on the laptop)
 function Cr.RunsOf(v, pause)
-  if pause then
+  local pre
+  if pause and not Cr.HasCooldown(v.r.spell) then
     -- the two dear parts of a run worked out first: they are kept (room, break-even) and Cr.Run takes them from there
     -- (the same flag shopNoHave as Cr.Run gives each). (24.11.2026, Runde 5) each pauses inside too (ns.TryPaused, no
     -- pcall around a pause); the flag is put back while others run between the slices
     local keep = ns.db.shopNoHave
     local function p2() ns.db.shopNoHave = keep pause() ns.db.shopNoHave = true end
     p2()
-    ns.TryPaused(p2, function(p) return Cr.RoomCrafts(v.r, p, true) end)
+    local okR, room = ns.TryPaused(p2, function(p) return Cr.RoomCrafts(v.r, p, true) end)
     p2()
-    ns.TryPaused(p2, function(p) return Cr.Breakeven(v.r, "vendor", p, true) end)
+    local okB, be = ns.TryPaused(p2, function(p) return Cr.Breakeven(v.r, "vendor", p, true) end)
+    pre = { room = okR and room or nil, be = okB and be or nil }
     ns.db.shopNoHave = keep
     pause()
   end
-  local ok1, a = ns.Try(Cr.Run, v, 1)
+  local ok1, a = ns.Try(Cr.Run, v, 1, pre)
   if pause then pause() end
-  local ok2, b = ns.Try(Cr.Run, v, 3600 / Cr.RunSec())
+  local ok2, b = ns.Try(Cr.Run, v, 3600 / Cr.RunSec(), pre)
   v.run, v.runH = ok1 and a or nil, ok2 and b or nil
 end
 ns.NameFn(Cr.Run, "Crafts.lua Cr.Run") -- (24.11.2026) up to 38 ms a recipe on the laptop, `call ?` before
@@ -2550,7 +2870,7 @@ end
 -- (Daniel 16.11.2026: "unten dürfte sich auch mitändern und muss nicht stehen bleiben") what the bags hold now for a recipe,
 -- by its mats alone (no room check): cheap, for the counts shown while crafting
 function Cr.MatsNow(r)
-  local bags = ns.Bags()
+  local bags = ns.BagsSeen()
   local n = math.huge
   for _, g in ipairs(r.reag) do n = math.min(n, math.floor((bags[g[1]] or 0) / g[2])) end
   return n == math.huge and 0 or n
@@ -2677,10 +2997,19 @@ local function ProfRowsWork(prof, mode, pause)
     for _, pf in ipairs(prof == "all" and Cr.ProfList() or { prof }) do
       Cr.cache, Cr.assume = {}, pf
       -- (24.11.2026) the spells listed first: a slice of the job may end inside the loop
-      local spells = {}
-      for spell in pairs(ns.CRAFTS or {}) do spells[#spells + 1] = spell end
-      for spell in pairs(type(ns.db.craftExtra) == "table" and ns.db.craftExtra or {}) do spells[#spells + 1] = spell end
-      for _, spell in ipairs(spells) do one(spell, pf) end
+      if ns.bagCacheOff then byProf = nil end
+      if not byProf then
+        local by = {}
+        local function put(t)
+          for spell in pairs(type(t) == "table" and t or {}) do
+            local r = Cr.Recipe(spell)
+            if r and r.prof then by[r.prof] = by[r.prof] or {} table.insert(by[r.prof], spell) end
+          end
+        end
+        put(ns.CRAFTS) put(ns.db.craftExtra)
+        byProf = by
+      end
+      for _, spell in ipairs(byProf[pf] or {}) do one(spell, pf) end
     end
     table.sort(out, function(a, b) if a.show ~= b.show then return a.show > b.show end return a.r.spell < b.r.spell end)
     return out
