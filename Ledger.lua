@@ -140,6 +140,10 @@ local function MerchantSale(id, n, sell, quality, sign, products)
   if m == "craft" and ns.RecipeLog then ns.RecipeLog.Sold(id, sign * rest, sign * rest * sell) end
 end
 
+local function RepairBill()
+  local f = rawget(_G, "GetRepairAllCost")
+  return f and ns.Num(ns.Call(f)) or nil
+end
 -- returns false when the gold for what left the bags has not come yet
 local function MerchantSettle(delta)
   local now = Counts()
@@ -156,6 +160,19 @@ local function MerchantSettle(delta)
   table.sort(gone, function(a, b) return a.id < b.id end)
   table.sort(new, function(a, b) return a.id < b.id end)
   local mats, products = Recipes()
+  -- (25.12.2026) sold and repaired in one moment: the gold rose by less than the goods bring, so the last sale did not fit
+  -- and all of it went the wrong way. The repair bill that fell by at least as much says what the rest was.
+  local bill = RepairBill()
+  if #gone > 0 and #new == 0 and shop.bill and bill and bill < shop.bill then
+    local due = 0
+    for _, g in ipairs(gone) do due = due + (ns.Prices.Sell(g.id) or 0) * g.n end
+    local short = due - delta
+    if due > 0 and short > 0 and shop.bill - bill >= short then
+      Book("upkeep", short, 0, 1)
+      delta = due
+    end
+  end
+  shop.bill = bill
   local rest = delta
   -- sales
   local left = math.max(0, delta)
@@ -406,7 +423,7 @@ ns.On("PLAYER_LOGOUT", function() leaving = true end)
 function L._Leaving(v) leaving = v or nil end -- (tests)
 ns.On("PLAYER_MONEY", SettleSoon)
 ns.On("BAG_UPDATE_DELAYED", function() if shop and At("merchant") then SettleSoon() end end)
-ns.On("MERCHANT_SHOW", function() openAt.merchant = true shop = { bags = Counts(), sold = {} } end)
+ns.On("MERCHANT_SHOW", function() openAt.merchant = true shop = { bags = Counts(), sold = {}, bill = RepairBill() } end)
 ns.On("MERCHANT_CLOSED", function()
   ns.Try(Settle)
   -- what was sold stays for the grace (gold that comes after the shutting was booked as loot)

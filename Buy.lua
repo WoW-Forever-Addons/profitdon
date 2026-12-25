@@ -31,6 +31,12 @@ end
 -- every search for the offers of an item goes through here: a single piece can only be bought while its offers are the
 -- last ones asked for (seen on Forever by other addons), BuyNow looks again otherwise
 local asked
+-- (Daniel 25.12.2026: "es darf nicht haken ... keine fehler") the game takes only so many messages at once: one sent while
+-- it is busy is thrown away, the search then stood still until its second try 3 s later
+function ns.AHReady()
+  local f = ns.AH.IsThrottledMessageSystemReady
+  return not (f and ns.Call(f) == false)
+end
 local function Ask(key)
   asked = type(key) == "table" and ns.Num(key.itemID) or nil
   ns.Call(ns.AH.SendSearchQuery, key, DetailSorts(), false)
@@ -55,8 +61,9 @@ local function Detail(key)
   B.asked = mark
   local function go()
     if B.asked ~= mark or B.state ~= "searching" then return end
-    if ns.ComWaiting() then ns.After(0.2, go) else Ask(key) end
+    if ns.ComWaiting() or not ns.AHReady() then ns.After(0.2, go) else Ask(key) end
   end
+  B.redo = go -- the game threw the search away: once more (AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED)
   go()
   ns.After(3, function()
     if B.asked ~= mark or B.state ~= "searching" then return end
@@ -169,10 +176,11 @@ function ns.Select(entry, kind, keepWant)
     local query = { searchString = name, sorts = Sorts(), filters = {}, itemClassFilters = {} }
     local function send()
       if B.entry ~= entry or B.state ~= "browsing" then return end
-      if ComWaiting() then ns.After(0.2, send) return end
+      if ComWaiting() or not ns.AHReady() then ns.After(0.2, send) return end
       ns.browseOwner = "buy"
       ns.Call(ns.AH.SendBrowseQuery, query)
     end
+    B.redo = send
     send()
     ns.After(3, function()
       if B.entry == entry and B.state == "browsing" and not B.retried then
@@ -419,7 +427,9 @@ function ns.LearnSuffixLink(link)
 end
 local PROBE = { { 12700, 12800 }, { 12600, 12699 }, { 12801, 13000 } }
 local probeMiss = {} -- suffix names the probe did not find this session
-local function GuessLink(key, k)
+-- quick: from a drawing, without the probe (up to 400 tooltips in one frame, up to 260 ms on the laptop, 25.12.2026);
+-- pause: inside a job a slice may end between the tooltips
+local function GuessLink(key, k, quick, pause)
   local g = guessed[k]
   if g ~= nil then return g or nil end
   local id, s = ns.Num(key.itemID), math.abs(ns.Num(key.itemSuffix) or 0)
@@ -446,9 +456,11 @@ local function GuessLink(key, k)
     if r == nil then return nil end
     if r then return guessed[k] end
   end
+  if quick then return nil end -- not kept: the job of the page Kaufen probes
   if suf and not probeMiss[suf] then
     for _, span in ipairs(PROBE) do
       for b = span[1], span[2] do
+        if pause then pause() end
         if b ~= known then
           local r = Try(BL:format(id, b))
           if r == nil then return nil end
@@ -462,10 +474,11 @@ local function GuessLink(key, k)
   guessed[k] = false
   return nil
 end
-function ns.KeyLink(key)
+function ns.LearnedLink(key) return ns.keyLinks[KeyStr(key) or ""] end
+function ns.KeyLink(key, quick, pause)
   local k = KeyStr(key)
   if not k then return nil end
-  return ns.keyLinks[k] or GuessLink(key, k)
+  return ns.keyLinks[k] or GuessLink(key, k, quick, pause)
 end
 
 local function PlanItem()
@@ -703,7 +716,7 @@ local function SendConfirm(total)
   Signal(B.id, "sent", p.qty, total)
   B.plan, B.state = nil, "idle"
   local e, kind = B.entry, B.kind
-  Again(0.8, e, kind)
+  Again(0.3, e, kind) -- waits for the answer (ComWaiting), then the next search at once
 end
 function ns.BuyNow()
   local p = B.plan
@@ -754,7 +767,15 @@ function ns.BuyNow()
     else B.msg = "Kauf abgelehnt." Signal(B.id, "fail", p.qty, p.price) end
     B.plan = nil
     local e, kind = B.entry, B.kind
-    ns.After(0.6, function() if e and SameRow(e, kind) and B.state == "buying" then ns.Select(B.entry, kind) end end)
+    -- (25.12.2026) the next search waits for the answer (at most ANSWER_SEC): sent 0.6 s after the click whatever came, it
+    -- raised "Internal auction error" on a slow server while the purchase was still on its way
+    local w = ok and waiting or nil
+    local function step()
+      if not (e and SameRow(e, kind) and B.state == "buying") then return end
+      if w and not w.errAt and OpenAuction(w.auctionID) and GetTime() - (w.t or 0) < ns.ANSWER_SEC then ns.After(0.2, step) return end
+      ns.Select(B.entry, kind)
+    end
+    ns.After(0.4, step)
   end
   notify()
 end
@@ -833,6 +854,7 @@ local function KeepBook(id)
   -- (25.12.2026) nobody else offers it any more: the old price said "unterboten" for good
   elseif full then ns.Prices.SaveItem(nil, id, nil) ns.fresh[id] = nil ns.SellDirty() end
   ns.liveVer = (ns.liveVer or 0) + 1
+  ns.ItemTouched(id)
   if ns.ShopLists then ns.ShopLists.Alarm(id, rows[1] and rows[1].unitPrice or nil) end -- (24.11.2026) price alarms
 end
 -- (Daniel 24.11.2026, Bild Einkaufsliste: Destiny 418g in der Liste, 349g im AH; Taran Icebreaker 79g, "bei einer suche gar
@@ -865,6 +887,7 @@ local function KeepItemBook(id, key)
     ns.SellDirty()
   end
   ns.liveVer = (ns.liveVer or 0) + 1
+  ns.ItemTouched(id)
   if ns.ShopLists then ns.ShopLists.Alarm(id, rows[1] and rows[1].unitPrice or nil) end
 end
 
@@ -880,6 +903,13 @@ local function LiveNext()
     ns.After(1, LiveNext)
     return
   end
+  if not ns.AHReady() and (L.held or 0) < 20 then
+    L.held = (L.held or 0) + 1
+    table.insert(L.queue, 1, id)
+    ns.After(0.3, LiveNext)
+    return
+  end
+  L.held = 0
   local key = ns.Call(ns.AH.MakeItemKey, id)
   if not key then return LiveNext() end
   L.busy = id
@@ -1119,6 +1149,8 @@ ns.REQUOTE_SEC = 12
 -- (25.12.2026) the game threw a request away (too many at once): waiting for a quote it was the purchase, and the button
 -- stood at "Preis wird bestätigt..." . The plan stays, one more click tries again.
 ns.On("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", function()
+  -- a search thrown away: sent again as soon as the game takes one
+  if (B.state == "searching" or B.state == "browsing") and B.redo then ns.After(0.3, B.redo) return end
   if B.state ~= "quote" or not B.plan then return end
   DropQuote()
   B.state, B.msg = "ready", "Das Auktionshaus war beschäftigt, nichts gekauft. Nochmal klicken."

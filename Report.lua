@@ -473,7 +473,7 @@ function R.ReadInvoices()
     seen[sig] = #keep > 0 and keep or nil
   end
   for k in pairs(Taken()) do if (tonumber(k:match("|(%d+)$")) or 0) <= now - 86400 then ns.db.invTaken[k] = nil end end
-  if booked > 0 then ns.Touch() R.Snapshot(true) if ns.Refresh then ns.Refresh() end end
+  if booked > 0 then ns.Touch(true) R.Snapshot(true) if ns.Refresh then ns.Refresh() end end
   return booked
 end
 
@@ -748,5 +748,8 @@ end
 -- /profit start <Betrag>: "1g 6s", "50s" or copper
 function ns.ParseStart(text)
   local Kit = LibStub("DonCore-1.0"):Get("Kit", 4)
-  return Kit.ParseMoney and Kit.ParseMoney(text) or tonumber(text)
+  -- (25.12.2026) "12g50" is 12g 50s, "50s20" is 50s 20c: a last number without a letter was left out
+  local t = tostring(text or ""):lower()
+  t = t:gsub("(g%s*%d+)%s*$", "%1s"):gsub("(s%s*%d+)%s*$", "%1c")
+  return Kit.ParseMoney and Kit.ParseMoney(t) or tonumber(text)
 end

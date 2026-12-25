@@ -298,20 +298,16 @@ ns.MerchantBuyWant = function(id, n) buyWant[id] = n lastRun = nil end -- (tests
 
 -- what of the plan fits the bags (one normal slot stays free for the crafts, as when buying): [id] = units that fit
 local function Fit(plan)
-  local freeN, freeR = ns.FreeSplit()
-  freeN = math.max(0, freeN - 1)
+  local room = ns.BagRoom()
   local out = {}
   for _, e in ipairs(plan) do
     local stack = ns.Stack(e.id) or 20
     local have = ns.Bags()[e.id] or 0
     local part = have % stack > 0 and (stack - have % stack) or 0
-    local fitsR = ns.FitsReagentBag(e.id)
-    local free = freeN + (fitsR and freeR or 0)
+    local free = room.Free(e.id)
     local fit = math.min(e.units, math.floor((free * stack + part) / e.stack) * e.stack)
     out[e.id] = fit
-    local used = math.ceil(math.max(0, fit - part) / stack)
-    if fitsR then local r = math.min(freeR, used) freeR, used = freeR - r, used - r end
-    freeN = math.max(0, freeN - used)
+    room.Use(e.id, math.ceil(math.max(0, fit - part) / stack))
   end
   return out
 end
@@ -710,8 +706,7 @@ local function Round()
   local done, units = 0, 0
   -- (Daniel 16.11.2026, 620 Hot Spices wanted, 480 fitted: the free slots of the reagent bag were counted for them) the
   -- normal bags (one slot of air) and the reagent bag apart; the reagent bag only for what the game calls a reagent
-  local freeN, freeR = ns.FreeSplit()
-  freeN = math.max(0, freeN - 1)
+  local room = ns.BagRoom()
   -- (Daniel 17.11.2026, 480 Hot Spices bought, 10 slots still free: "ich hätte locker die fehlenden 110 spices kaufen
   -- können") "full" is the state of this round only: a round that hit the 12 purchases while not all fitted stopped the
   -- run, though the free slots took 9 stacks more. The run goes on; the next round counts the bags again and stops when
@@ -729,17 +724,16 @@ local function Round()
     if e.units > 0 then
     local per = math.max(e.stack, math.floor((e.maxStack or e.stack) / e.stack) * e.stack) -- items a call
     local fitsR = ns.FitsReagentBag(e.id)
-    local free = freeN + (fitsR and freeR or 0)
+    local free = room.Free(e.id)
     local space, istack = Space(e.id, free)
     local leftU = math.min(e.units, math.floor(space / e.stack) * e.stack)
     if leftU < e.units and run then
       run.full = true
       ns.Fact("matsFull", ("%s: %d von %d, frei normal %d, Reagenzientasche %d (%s)"):format(ns.ItemInfo(e.id) or e.id, leftU, e.units,
-        freeN, freeR, fitsR and "passt hinein" or "passt nicht hinein"))
+        room.n, room.r, fitsR and "passt hinein" or "passt nicht hinein"))
     end
     local used = math.ceil(math.max(0, leftU - (space - free * istack)) / istack)
-    if fitsR then local r = math.min(freeR, used) freeR, used = freeR - r, used - r end
-    freeN = math.max(0, freeN - used)
+    room.Use(e.id, used)
     while leftU > 0 and done < MAX_PER_CLICK do
       local n = math.min(leftU, per)
       if e.stack == 1 or n ~= e.stack then ns.Call(BuyMerchantItem, e.index, n) else ns.Call(BuyMerchantItem, e.index) end

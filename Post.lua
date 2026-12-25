@@ -390,7 +390,20 @@ function ns.PlanPost(commodity)
     commodity = status == ((Enum and Enum.ItemCommodityStatus and Enum.ItemCommodityStatus.Commodity) or 2)
   end
   local have = e.gear and 1 or Postable(e.id) -- gear: just this piece (other pieces of the ID may have another suffix)
-  if have <= 0 then B.msg = "Der Stapel ist gerade gesperrt, gleich nochmal anklicken." return end
+  if have <= 0 then
+    -- (25.12.2026) the stack is still locked by the posting before (or by a move): looked at again by itself
+    local n = B.lockWait and B.lockWait.e == e and B.lockWait.n or 0
+    if n >= 8 then B.lockWait = nil B.msg = "Der Stapel ist gesperrt oder weg. Zeile nochmal anklicken." return end
+    B.lockWait = { e = e, n = n + 1 }
+    B.msg = "Der Stapel ist gerade gesperrt, einen Moment..."
+    ns.After(0.4, function()
+      if B.entry ~= e or B.kind ~= "post" or B.state ~= "ready" or B.plan then return end
+      ns.PlanPost(commodity)
+      if ns.Refresh then ns.Refresh() end
+    end)
+    return
+  end
+  B.lockWait = nil
   local dur = ns.PostDurIndex()
   local qty, portion = ns.PostPortion(e.id, math.max(1, have))
   local p = { post = true, commodity = commodity, loc = loc, id = e.id, qty = qty, unit = unit, dur = dur, have = have, portion = portion,
@@ -446,9 +459,29 @@ local function StillThere(p)
 end
 ns.PostStillThere = StillThere -- (tests)
 
-local sent
+-- (25.12.2026) the bags were sorted or a stack used up since: the same item is looked for in the other slots
+local function FindAgain(p)
+  for bag = 0, ns.LASTBAG do
+    for slot = 1, ns.Num(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0 do
+      local i = ns.Call(C_Container.GetContainerItemInfo, bag, slot)
+      if type(i) == "table" and ns.Num(i.itemID) == p.id and not i.isBound and not i.isLocked and (not p.link or i.hyperlink == p.link) then
+        local loc = Location(bag, slot)
+        if loc then
+          local old = p.loc
+          p.loc = loc
+          if StillThere(p) then return true end
+          p.loc = old
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- postings sent and not answered, oldest first: a second one before the answer wrote over the first (25.12.2026)
+local sent = {}
 function ns.PostNow(p)
-  if not StillThere(p) then
+  if not StillThere(p) and not FindAgain(p) then
     ns.Print("Nicht eingestellt: an dem Taschenplatz liegt etwas anderes als geplant. Zeile nochmal anklicken.")
     return false
   end
@@ -461,13 +494,27 @@ function ns.PostNow(p)
     if ok and needs then ok, needs = pcall(ns.AH.ConfirmPostItem, p.loc, p.dur, p.qty, nil, p.unit) end
   end
   if ok then
-    sent = { id = p.id, qty = p.qty, unit = p.unit, hours = HOURS[p.dur], deposit = p.deposit }
+    local s = { id = p.id, qty = p.qty, unit = p.unit, hours = HOURS[p.dur], deposit = p.deposit }
+    sent[#sent + 1] = s
+    -- no answer at all: said once, the announced deposit goes (it took the next purchase's gold as a fee)
+    ns.After(ns.POST_SEC, function()
+      for i, x in ipairs(sent) do
+        if x == s then
+          table.remove(sent, i)
+          if (s.deposit or 0) > 0 and ns.Ledger then ns.Ledger.Unexpect("fee", -s.deposit) end
+          ns.Print(("Keine Antwort zum Einstellen von %d× %s: Taschen und eigene Auktionen prüfen."):format(s.qty, ns.ItemInfo(s.id) or s.id))
+          return
+        end
+      end
+    end)
     -- the deposit: booked by Ledger.lua when the gold goes out
     if (p.deposit or 0) > 0 and ns.Ledger then ns.Ledger.Expect("fee", -p.deposit, 1) end
   else ns.Fact("postError", tostring(needs)) ns.Print("Einstellen abgelehnt: " .. tostring(needs)) end
   return ok
 end
+ns.POST_SEC = 30 -- also after the AH was closed: the answer can come late
 ns.On("AUCTION_HOUSE_AUCTION_CREATED", function()
+  local sent = table.remove(sent, 1)
   if not sent then return end
   if ns.Report then
     ns.Report.Posted(sent.id, sent.qty, sent.unit, sent.hours)
@@ -477,10 +524,11 @@ ns.On("AUCTION_HOUSE_AUCTION_CREATED", function()
   local share, n, scaled = ns.Deals.DepositSeen(sent.hours or 24)
   if share then ns.Fact("deposit", ("%d h: %.1f %% vom Händlerpreis aus %d Einstellungen%s"):format(sent.hours or 24, share * 100, n, scaled and " (umgerechnet)" or "")) end
   ns.Print(("Eingestellt: %d× %s zu je %s (%d h)"):format(sent.qty, ns.ItemInfo(sent.id) or sent.id, ns.Money(sent.unit), sent.hours or 24))
-  sent = nil
 end)
-ns.On("AUCTION_HOUSE_POST_ERROR", function() if sent then
+ns.On("AUCTION_HOUSE_POST_ERROR", function()
+  local sent = table.remove(sent, 1)
+  if not sent then return end
   -- the announced deposit goes with it: it took the next purchase's gold as a fee
   if (sent.deposit or 0) > 0 and ns.Ledger then ns.Ledger.Unexpect("fee", -sent.deposit) end
-  ns.Print("Einstellen fehlgeschlagen.") sent = nil
-end end)
+  ns.Print(("Einstellen fehlgeschlagen: %d× %s. Zeile nochmal anklicken."):format(sent.qty, ns.ItemInfo(sent.id) or sent.id))
+end)

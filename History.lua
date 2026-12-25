@@ -143,7 +143,7 @@ local function Roll(h, day, pause)
   for id in pairs(h.d) do ids[id] = true end
   for id in pairs(ids) do
     done = done + 1
-    if pause and done % 256 == 0 then pause() end
+    if pause and done % 16 == 0 then pause() end
     local m = Median(Nums(h.t[id]))
     local old = Nums(h.d[id])
     -- the readings of h.day lie `gap` days back from the new day: the days between stay empty
@@ -178,7 +178,7 @@ function H.Merge(src, dst, pause)
   local done = 0
   for id, s in pairs(src.t) do
     done = done + 1
-    if pause and done % 256 == 0 then pause() end
+    if pause and done % 16 == 0 then pause() end
     local list = Nums(dst.t[id])
     for _, v in ipairs(Nums(s)) do list[#list + 1] = v end
     while #list > H.TODAY_MAX do table.remove(list, 1) end
@@ -188,7 +188,7 @@ function H.Merge(src, dst, pause)
   end
   for id, s in pairs(src.d) do
     done = done + 1
-    if pause and done % 256 == 0 then pause() end
+    if pause and done % 16 == 0 then pause() end
     local a, b = Nums(dst.d[id]), Nums(s)
     local out = {}
     for i = 1, math.max(#a, #b) do
@@ -231,7 +231,7 @@ function H.AddScan(key, agg, pause)
   local done = 0
   for id, v in pairs(agg or {}) do
     done = done + 1
-    if pause and done % 256 == 0 then pause() end
+    if pause and done % 16 == 0 then pause() end
     if type(v) == "table" then H.Add(key, id, v[6] or v[1]) end
   end
 end

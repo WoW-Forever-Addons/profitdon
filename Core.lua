@@ -464,13 +464,20 @@ end
 -- No pause inside a pcall (the game's Lua 5.1 cannot yield across it, tools/yieldcheck.lua). Without the game's clock
 -- (the tests) the job runs at once. Each slice of SLOW_MS or more goes into the slow-call log ("job <key>").
 ns.JOB_MS = 4
+-- (Daniel 25.12.2026: "Neuberechnung der Listen dauert es auch ewig") the window open and no fight: the player waits for the
+-- list, 7 ms a frame (under SLOW_MS, the slow-call log)
+local function JobMs()
+  local fight = rawget(_G, "InCombatLockdown")
+  if ns.WindowTab and ns.WindowTab() and not (fight and fight()) then return ns.JOB_MS * 1.75 end
+  return ns.JOB_MS
+end
 local jobList, jobFrame = {}, nil
 local function JobClock() local f = rawget(_G, "debugprofilestop") return type(f) == "function" and f or nil end
 local function JobRun(j, all)
   local clock = JobClock()
   repeat
     local t0 = clock and clock() or 0
-    j.start, j.started = t0, true
+    j.start, j.started, j.ms = t0, true, JobMs()
     local ok, err = coroutine.resume(j.co)
     local ms = clock and (clock() - t0) or 0
     if ms >= SLOW_MS then pcall(NoteSlow, "job " .. j.key, j.fn, ms) end
@@ -494,7 +501,7 @@ local function JobNew(key, fn, fail)
   local function pause()
     if coroutine.running() ~= j.co or j.hurry then return end
     local clock = JobClock()
-    if clock and clock() - (j.start or 0) >= ns.JOB_MS then coroutine.yield() end
+    if clock and clock() - (j.start or 0) >= (j.ms or ns.JOB_MS) then coroutine.yield() end
   end
   j.co = coroutine.create(function() fn(pause) end)
   return j
@@ -512,15 +519,16 @@ local function JobTick()
   if not j then if jobFrame then jobFrame:SetScript("OnUpdate", nil) end return end
   JobRun(j)
 end
-function ns.Job(key, fn, fail)
+-- first: before the jobs that wait (they go on after it)
+function ns.Job(key, fn, fail, first)
   if type(fn) ~= "function" then return end
   NoteWhere(fn, 2)
   for _, j in ipairs(jobList) do
-    if j.key == key and not j.dead then j.again = j.started or nil return j end
+    if j.key == key and not j.dead then j.again = j.started or nil j.fail = fail or j.fail return j end
   end
   local j = JobNew(key, fn, fail)
   if not JobClock() or not CreateFrame then j.hurry = true JobRun(j, true) return j end
-  jobList[#jobList + 1] = j
+  if first then table.insert(jobList, 1, j) else jobList[#jobList + 1] = j end
   jobFrame = jobFrame or CreateFrame("Frame")
   jobFrame:SetScript("OnUpdate", JobTick)
   return j
@@ -542,11 +550,21 @@ ns.dataVer = 0
 -- but those of the bags alone (BAG_UPDATE_DELAYED, ns.TouchBags): what does not read the bags (the break-even with
 -- shopNoHave) or checks the bags it reads itself (Crafts.lua MemoKey, Cr.BagSig) keeps its work over a loot
 ns.coreVer = 0
-function ns.Touch() ns.dataVer = ns.dataVer + 1 ns.coreVer = ns.coreVer + 1 end
+-- (Daniel 25.12.2026: "Neuberechnung der Listen dauert es auch ewig", laptop: 3129 slices, 15 s in one session) ns.recVer
+-- counts what the reckoning of a recipe itself is made of (recipes, options, vendor prices, choices); soft: only the mail,
+-- the bank, a job or the sales changed. ns.itemVer[id]: a new price of one item, only the recipes that need it go.
+ns.recVer = 0
+ns.itemVer = {}
+function ns.Touch(soft)
+  ns.dataVer = ns.dataVer + 1 ns.coreVer = ns.coreVer + 1
+  if soft ~= true then ns.recVer = ns.recVer + 1 end
+end
+function ns.TouchSoft() ns.Touch(true) end
+function ns.ItemTouched(id) if id then ns.itemVer[id] = (ns.itemVer[id] or 0) + 1 end end
 function ns.TouchBags() ns.dataVer = ns.dataVer + 1 end
 ns.On("BAG_UPDATE_DELAYED", ns.TouchBags)
-ns.On("PLAYERBANKSLOTS_CHANGED", ns.Touch)
-ns.On("BANKFRAME_CLOSED", ns.Touch)
+ns.On("PLAYERBANKSLOTS_CHANGED", ns.TouchSoft)
+ns.On("BANKFRAME_CLOSED", ns.TouchSoft)
 
 -- (16.11.2026) the bags read once a frame: the craft window asks for every learned recipe what the bags allow, each asked
 -- every slot of every bag (150 recipes x 150 slots per refresh). A snapshot holds while the frame (GetTime) is the same
@@ -629,7 +647,7 @@ function ns.OnWayAdd(id, qty)
   local e = t[id] or { q = 0 }
   e.q, e.t = e.q + qty, time()
   t[id] = e
-  ns.Touch()
+  ns.Touch(true)
   wayPrev = wayPrev or ns.Bags()
 end
 function ns.OnWayCount(id)
@@ -637,7 +655,7 @@ function ns.OnWayCount(id)
   return e and e.q or 0
 end
 function ns.OnWayClear()
-  ns.Touch()
+  ns.Touch(true)
   if ns.db and ns.db.onWay then ns.db.onWay[ns.Me()] = nil end
   wayPrev = nil
 end
@@ -655,13 +673,48 @@ function ns.OnWaySettle()
 end
 ns.On("BAG_UPDATE_DELAYED", function() ns.OnWaySettle() end) -- (22.11.2026) handlers run in ns.Try already
 
+-- (25.12.2026) free slots of a bag and what it takes: a herb, soul or ammo bag (family not 0) is no room for other goods
+function ns.BagFree(bag)
+  local free, fam = ns.Call(C_Container.GetContainerNumFreeSlots, bag)
+  fam = bag <= 4 and ns.Num(fam) or 0
+  return ns.Num(free) or 0, fam ~= 0 and fam or nil
+end
 function ns.FreeSlots()
   local n = 0
   for bag = 0, ns.LASTBAG do
-    local free = ns.Num(ns.Call(C_Container.GetContainerNumFreeSlots, bag))
-    if free then n = n + free end
+    local free, fam = ns.BagFree(bag)
+    if not fam then n = n + free end
   end
   return n
+end
+-- does the item go into a bag of this family (a bit of its own family)
+function ns.FitsFamily(id, fam)
+  local GF = (C_Item and C_Item.GetItemFamily) or rawget(_G, "GetItemFamily")
+  local f = GF and ns.Num(ns.Call(GF, id))
+  return f and f > 0 and bit and bit.band(f, fam) ~= 0 or false
+end
+-- the room for purchases one after another: Free(id) slots an item can use, Use(id, n) takes them (special bags first,
+-- then the reagent bag, then the normal ones); one normal slot stays free for the crafts
+function ns.BagRoom()
+  local freeN, freeR = ns.FreeSplit()
+  local room = { n = math.max(0, freeN - 1), r = freeR, sp = {} }
+  for bag = 1, math.min(4, ns.LASTBAG) do
+    local free, fam = ns.BagFree(bag)
+    if fam and free > 0 then room.sp[#room.sp + 1] = { free, fam } end
+  end
+  function room.Free(id)
+    local n = room.n + (ns.FitsReagentBag(id) and room.r or 0)
+    for _, b in ipairs(room.sp) do if ns.FitsFamily(id, b[2]) then n = n + b[1] end end
+    return n
+  end
+  function room.Use(id, used)
+    for _, b in ipairs(room.sp) do
+      if used > 0 and ns.FitsFamily(id, b[2]) then local k = math.min(b[1], used) b[1], used = b[1] - k, used - k end
+    end
+    if ns.FitsReagentBag(id) then local k = math.min(room.r, used) room.r, used = room.r - k, used - k end
+    room.n = math.max(0, room.n - used)
+  end
+  return room
 end
 
 -- (Daniel 12.11.2026, Bild: "er sagte ich kann 420 craften, aber die taschen sind voll, ohne space für die crafts", the mats
@@ -676,8 +729,9 @@ end
 function ns.NormalBagsRead()
   local free, items = 0, {}
   for bag = 0, math.min(4, ns.LASTBAG) do
-    free = free + (ns.Num(ns.Call(C_Container.GetContainerNumFreeSlots, bag)) or 0)
-    local slots = ns.Num(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0
+    local f, fam = ns.BagFree(bag)
+    if not fam then free = free + f end
+    local slots = fam and 0 or ns.Num(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0
     for slot = 1, slots do
       local info = ns.Call(C_Container.GetContainerItemInfo, bag, slot)
       local id = type(info) == "table" and ns.Num(info.itemID)
@@ -710,7 +764,10 @@ function ns.FitsReagentForget() reagKept = {} end -- (tests)
 -- free slots: of the normal bags, of the reagent bag
 function ns.FreeSplit()
   local n = 0
-  for bag = 0, math.min(4, ns.LASTBAG) do n = n + (ns.Num(ns.Call(C_Container.GetContainerNumFreeSlots, bag)) or 0) end
+  for bag = 0, math.min(4, ns.LASTBAG) do
+    local free, fam = ns.BagFree(bag)
+    if not fam then n = n + free end
+  end
   return n, math.max(0, ns.FreeSlots() - n)
 end
 function ns.FreedNormal(items, id, left, stack)
@@ -752,6 +809,7 @@ function ns.TidySlots()
   local all, normal = 0, 0
   for bag = 0, ns.LASTBAG do
     local slots = ns.Num(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0
+    if select(2, ns.BagFree(bag)) then slots = 0 end -- (25.12.2026) a herb or soul bag
     local free = slots
     for slot = 1, slots do
       local info = ns.Call(C_Container.GetContainerItemInfo, bag, slot)

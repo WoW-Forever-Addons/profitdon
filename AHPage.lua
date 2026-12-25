@@ -103,7 +103,7 @@ ns.On("AUCTION_HOUSE_CLOSED", function()
   -- the window as the game left it, for the next opening (and for the option switched off)
   if F.hidden then ns.AHFrameShow() end
   F.shown, F.hidden, F.points, F.left = nil, nil, nil, nil
-  A.results, A.state, A.sel, A.msg, A.full = {}, "idle", nil, nil, nil
+  A.results, A.state, A.sel, A.msg, A.full, A.query = {}, "idle", nil, nil, nil, nil -- (no query: a reading still running stops)
 end)
 
 -- the watcher: the game's panel layout (another panel opened) can set the window's place again
@@ -485,7 +485,7 @@ end
 -- start over (the x in the search box): no text, Alle Kategorien, no results, nothing picked; the filters stay
 function ns.AHReset()
   ns.AHUnpick()
-  A.text, A.cat, A.results, A.state, A.msg, A.full, A.hidden = "", nil, {}, nil, nil, nil, 0
+  A.text, A.cat, A.results, A.state, A.msg, A.full, A.hidden, A.query = "", nil, {}, nil, nil, nil, 0, nil
 end
 
 -- the browse query of the search text and the chosen category; waits while the AH's message system is busy
@@ -513,7 +513,7 @@ function ns.AHSearch()
   ns.browseOwner = "page"
   ns.Call(ns.AH.SendBrowseQuery, q)
   ns.After(6, function()
-    if A.query == q and A.state == "waiting" then
+    if A.query == q and A.state == "waiting" and A.answered ~= q then
       A.state, A.msg = "done", "Keine Antwort vom Auktionshaus. Nochmal suchen."
       if ns.Refresh then ns.Refresh() end
     end
@@ -588,30 +588,104 @@ local function KeyInfo(k)
   return type(info) == "table" and info or nil
 end
 
-local function Read()
-  local list = ns.Call(ns.AH.GetBrowseResults)
-  if type(list) ~= "table" then return end
-  local out = {}
+-- (Daniel 25.12.2026: "es darf nicht haken") the row of a result once: link, skill, gear percent and level asked tooltips
+-- for every result at every drawing (120 to 260 ms each on both PCs). Worked out in a job, kept on the result until the
+-- gear or an unknown item changes; pause: a slice may end after each result.
+local rowVer = 0
+local function KeyId(k) return ("%s:%s:%s"):format(tostring(k.itemID), tostring(k.itemLevel or 0), tostring(k.itemSuffix or 0)) end
+local function Work(r, pause)
+  if r.ver == rowVer and r.whole then return end
+  local GI = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
+  -- the required level (GetItemInfo's fifth value; ns.ItemInfo's fourth is the icon)
+  local known = ns.Call(GI, r.id)
+  r.lvl = ns.Num((select(5, ns.Call(GI, r.id))))
+  r.skill = ns.AHRecipeSkill(r.id)
+  local info = KeyInfo(r.itemKey)
+  local name, _, quality = ns.ItemInfo(r.id)
+  r.name = (info and info.itemName) or name or ("Item " .. r.id)
+  r.quality = (info and ns.Num(info.quality)) or quality
+  r.single = info and info.isCommodity == false or nil
+  if pause then pause() end
+  -- (Daniel 21.11.2026) the tooltip of this variant with its suffix stats: its link once searched, else the item key
+  r.link = ns.KeyLink and ns.KeyLink(r.itemKey, not pause, pause) or nil
+  if pause then pause() end
+  r.gearText, r.gearColor, r.gear = ns.AHGearCell(r)
+  r.ver, r.whole = rowVer, (known and info) and true or nil
+end
+-- the rows still unknown (or all, after the gear changed) once more in the background; what the game does not name then is
+-- asked again every 2 s, at most four times after a search or an answer of the game
+local tries = 0
+local function WorkSoon()
+  ns.Job("AH Ergebnisse nachladen", function(pause)
+    local n, open = 0, 0
+    for _, r in ipairs(A.results or {}) do
+      if not (r.ver == rowVer and r.whole) then
+        n = n + 1
+        Work(r, pause)
+        if not r.whole then open = open + 1 end
+      end
+      pause()
+    end
+    if n > 0 and ns.WindowTab and ns.WindowTab() == "ah" and ns.RefreshSoon then ns.RefreshSoon() end
+    if open > 0 and tries < 4 then tries = tries + 1 ns.After(2, WorkSoon) end
+  end)
+end
+-- the reading ends without a list: the page says so instead of "Suche läuft..." for good
+local function ReadEnd(query, msg)
+  if A.query ~= query or A.state ~= "waiting" then return end
+  A.state, A.msg = "done", msg
+  if ns.Refresh then ns.Refresh() end
+end
+local function ReadJob(pause)
+  local query = A.answered
+  if not query or A.query ~= query then return end
+  local list = ns.browseOwner == "page" and ns.Call(ns.AH.GetBrowseResults) or nil
+  if type(list) ~= "table" then return ReadEnd(query, "Suche unterbrochen. Nochmal suchen.") end
+  local out, open = {}, false
+  -- "Mehr" keeps the rows that stand there (the picked one too), it only adds
+  local old = {}
+  for _, r in ipairs(A.results or {}) do if type(r.itemKey) == "table" then old[KeyId(r.itemKey)] = r end end
   for _, r in ipairs(list) do
     local k = type(r) == "table" and r.itemKey
     local id = type(k) == "table" and ns.Num(k.itemID)
     if id then
-      out[#out + 1] = { itemKey = k, id = id, min = ns.Num(r.minPrice), qty = ns.Num(r.totalQuantity), own = r.containsOwnerItem and true or nil }
+      local o = old[KeyId(k)] or { id = id }
+      o.itemKey, o.min, o.qty, o.own = k, ns.Num(r.minPrice), ns.Num(r.totalQuantity), r.containsOwnerItem and true or nil
+      out[#out + 1] = o
+      Work(o, pause)
+      open = open or not o.whole
+      pause()
+      if A.query ~= query then return end -- another search meanwhile, or the page was cleared
     end
   end
+  -- (the list was read whole at the start: a purchase elsewhere since then does not matter)
   A.results = out
   local full = ns.AH.HasFullBrowseResults and ns.Call(ns.AH.HasFullBrowseResults)
-  A.full = full ~= false
+  if ns.browseOwner == "page" then A.full = full ~= false end
   A.state = "done"
   if ns.Refresh then ns.Refresh() end
+  tries = 0
+  if open then ns.After(0.5, WorkSoon) end
 end
 local function OnBrowse()
-  if ns.browseOwner ~= "page" then return end
-  Read()
+  if ns.browseOwner ~= "page" or not A.query then return end
+  local query = A.query
+  A.answered = query
+  -- in front of the lists being worked out: the player waits for this one
+  ns.Job("AH Ergebnisse", ReadJob, function() ReadEnd(query, "Die Ergebnisse ließen sich nicht lesen. Nochmal suchen.") end, true)
 end
 ns.On("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", OnBrowse)
 ns.On("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", OnBrowse)
-ns.On("ITEM_KEY_ITEM_INFO_RECEIVED", function() if ns.WindowTab and ns.WindowTab() == "ah" and ns.RefreshSoon then ns.RefreshSoon() end end)
+-- one event per item, up to 500 after a search: one job a second at most
+local infoArmed
+local function InfoCame()
+  if infoArmed or not (A.results and A.results[1]) then return end
+  infoArmed = true
+  ns.After(0.5, function() infoArmed = nil WorkSoon() end)
+end
+ns.On("ITEM_KEY_ITEM_INFO_RECEIVED", InfoCame)
+ns.On("GET_ITEM_INFO_RECEIVED", function() if ns.WindowTab and ns.WindowTab() == "ah" then InfoCame() end end)
+ns.On("PLAYER_EQUIPMENT_CHANGED", function() rowVer = rowVer + 1 if ns.WindowTab and ns.WindowTab() == "ah" then InfoCame() end end)
 
 -- a result picked: its offers searched, the amount of the box kept
 function ns.AHPick(r, want)
@@ -649,7 +723,7 @@ end
 ns.AHGearAPI = GearAPI
 local gearLinks = {}
 local function GearLink(r)
-  local link = ns.KeyLink and ns.KeyLink(r.itemKey)
+  local link = r.link or ns.KeyLink and ns.KeyLink(r.itemKey, true)
   if link then return link end
   local k = r.itemKey
   if type(k) ~= "table" then return r.id and ("item:" .. r.id) or nil end
@@ -774,35 +848,29 @@ local function ResultItems()
   local f = ns.AHFilter()
   local wear, usable = f.wear, f.usable
   local myLevel = ns.Num(ns.Call(UnitLevel, "player"))
-  local GI = (C_Item and C_Item.GetItemInfo) or rawget(_G, "GetItemInfo")
   A.hidden = 0
   for _, r in ipairs(A.results or {}) do
-    -- the required level (GetItemInfo's fifth value; ns.ItemInfo's fourth is the icon)
-    r.lvl = ns.Num((select(5, ns.Call(GI, r.id))))
-    r.skill = ns.AHRecipeSkill(r.id)
+    if not r.ver then Work(r) end -- (a list not read by the job) the rest comes with WorkSoon
+    -- a search taught the variant's real link: this row is rated by it
+    local learned = ns.LearnedLink and ns.LearnedLink(r.itemKey)
+    if learned and learned ~= r.link then r.whole = nil Work(r) end
+    if r.ver ~= rowVer then InfoCame() end -- other gear put on while the page was away
     if (wear or usable) and not ns.AHWearable(r.id) then A.hidden = A.hidden + 1 r = nil
     elseif usable and r.lvl and myLevel and r.lvl > myLevel then A.hidden = A.hidden + 1 r = nil
     elseif f.unknown and ns.AHRecipeKnown(r.id) then A.hidden = A.hidden + 1 r = nil end
     if r then
-    local info = KeyInfo(r.itemKey)
-    local name, _, quality = ns.ItemInfo(r.id)
-    r.name = (info and info.itemName) or name or ("Item " .. r.id)
-    r.quality = (info and ns.Num(info.quality)) or quality
     -- (21.11.2026, Ruckler) median and trend kept per item (History.lua H.Info)
     local tt, col, dir, pct = "", nil, nil, nil
     r.med = nil
     if H then r.med, _, tt, col, dir, pct = H.Info(r.id) end
     r.pct = pct
-    local gearText, gearColor, gearSort = ns.AHGearCell(r)
-    r.gear = gearSort
     local sub = {}
     if r.own then sub[#sub + 1] = "mit eigenem Angebot" end
-    if info and info.isCommodity == false then sub[#sub + 1] = "Einzelauktionen" end
-    -- (Daniel 21.11.2026) the tooltip of this variant with its suffix stats: its link once searched, else the item key
-    items[#items + 1] = { kind = "trow", title = r.name, quality = r.quality, itemID = r.id, itemKey = r.itemKey, itemLink = ns.KeyLink and ns.KeyLink(r.itemKey) or nil,
+    if r.single then sub[#sub + 1] = "Einzelauktionen" end
+    items[#items + 1] = { kind = "trow", title = r.name, quality = r.quality, itemID = r.id, itemKey = r.itemKey, itemLink = r.link or (ns.KeyLink and ns.KeyLink(r.itemKey, true)) or nil,
       icon = ns.Icon(r.id), sub = table.concat(sub, ", "),
-      cells = { lvl = r.lvl and r.lvl > 0 and tostring(r.lvl) or "", skill = r.skill and tostring(r.skill) or "", qty = r.qty and tostring(r.qty) or "", price = M(r.min), med = M(r.med), trend = tt, gear = gearText or "" },
-      cellColors = { trend = TrendColor(dir), gear = gearColor },
+      cells = { lvl = r.lvl and r.lvl > 0 and tostring(r.lvl) or "", skill = r.skill and tostring(r.skill) or "", qty = r.qty and tostring(r.qty) or "", price = M(r.min), med = M(r.med), trend = tt, gear = r.gearText or "" },
+      cellColors = { trend = TrendColor(dir), gear = r.gearColor },
       active = (A.sel == r and B.kind == "ah") or nil, result = r }
     end
   end

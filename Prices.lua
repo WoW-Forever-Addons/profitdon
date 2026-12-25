@@ -206,7 +206,8 @@ P.Row = Row
 -- (21.11.2026, Ruckler) P.ver counts every change of the scan rows (a scan saved, one item searched, Invalidate):
 -- the tooltip's disenchant values are kept for the same version (Disenchant.lua DE.TipValue)
 P.ver = 0
-function P.Invalidate() cache = {} P.ver = P.ver + 1 end
+P.allVer = 0 -- (25.12.2026) as P.ver without the single items (ns.itemVer counts those)
+function P.Invalidate() cache = {} P.ver, P.allVer = P.ver + 1, P.allVer + 1 end
 
 -- lowest buyout per unit, median per unit, quantity, auctions, scan age in seconds
 function P.AH(id, key)
@@ -337,6 +338,7 @@ function P.SaveItem(key, id, v)
   local c = cache[key]
   if c then c.rows[id] = nil end
   P.ver = P.ver + 1
+  ns.ItemTouched(id)
   -- (Daniel 20.11.2026) the day's price history (History.lua)
   if v and ns.History then ns.History.Add(key, id, v[6] or v[1]) end
   if ns.ShopLists then ns.ShopLists.CheckAlarms(key, id) end -- (24.11.2026) price alarms of the own lists

@@ -194,6 +194,10 @@ local function LegacyNow(pause)
       if t.rank > 0 then parts[#parts + 1] = ("%s %d%s (%d %%)"):format(name, t.rank, t.max and ("/" .. t.max) or "", t.pct) end
     end
     table.sort(parts)
+    -- (25.12.2026) each character has its own (Bartering of the last one counted for the next until the tree was read)
+    ns.db.legacyOf = type(ns.db.legacyOf) == "table" and ns.db.legacyOf or {}
+    ns.db.legacyWho = ns.Me()
+    ns.db.legacyOf[ns.db.legacyWho] = ns.db.legacy
     ns.Fact("legacy", #parts > 0 and table.concat(parts, ", ") or "nichts geskillt")
     if Cr.LegacyPct("Bartering") + 1000 * Cr.LegacyPct("Working Overtime") ~= oldBarter and ns.Touch then ns.Touch() end
   end
@@ -221,6 +225,10 @@ end
 function Cr.LegacyLogin()
   if not ns.db then return end
   local me, c = ns.Me(), ns.db.legacyChef
+  if ns.db.legacyWho and ns.db.legacyWho ~= me then
+    ns.db.legacy, ns.db.legacyWho = type(ns.db.legacyOf) == "table" and ns.db.legacyOf[me] or nil, me
+    if ns.Touch then ns.Touch() end
+  end
   ns.db.legacyBy = type(ns.db.legacyBy) == "table" and ns.db.legacyBy or {}
   if type(c) == "table" and c.who and not ns.db.legacyBy[c.who] then ns.db.legacyBy[c.who] = c end
   if type(c) == "table" and c.who and c.who ~= me then
@@ -568,13 +576,34 @@ function Cr.Read(force, pause)
   if not force and GetTime() - last < 20 then return 0 end
   last = GetTime()
   local skills = ReadSkills()
-  if #skills == 0 then return 0 end
   local c = Mine()
+  if #skills == 0 and not (type(c.seenProf) == "table" and next(c.seenProf)) then return 0 end
   local found = 0
   local rank = {}
   for _, s in ipairs(skills) do
     c.skills[s[1]] = { s[2], s[3] }
     rank[s[1]] = math.max(rank[s[1]] or 0, s[2])
+  end
+  -- (25.12.2026) a profession unlearned stayed for good. Only one this reading once had, and missing in two readings more
+  -- than a minute apart (the game may answer late at login)
+  c.seenProf = type(c.seenProf) == "table" and c.seenProf or {}
+  c.gone = type(c.gone) == "table" and c.gone or {}
+  for prof in pairs(rank) do c.seenProf[prof], c.gone[prof] = true, nil end
+  for prof in pairs(c.seenProf) do
+    if not rank[prof] then
+      if not c.gone[prof] then c.gone[prof] = time()
+      elseif time() - c.gone[prof] > 60 then
+        c.skills[prof], c.seenProf[prof], c.gone[prof] = nil, nil, nil
+        for spell in pairs(c.known) do
+          local d, r = ns.CRAFTS and ns.CRAFTS[spell], Cr.Recipe(spell)
+          if (d and d[1] or r and r.prof) == prof then
+            c.known[spell] = nil
+            if type(c.cd) == "table" then c.cd[spell] = nil end
+          end
+        end
+        ns.Touch()
+      end
+    end
   end
   local k = 0
   for spell, d in pairs(ns.CRAFTS or {}) do
@@ -772,7 +801,35 @@ end
 -- Prices of reagents
 ---------------------------------------------------------------------------
 local makes, craftItems
-function Cr.ResetMakes() makes = nil end
+-- (25.12.2026) every item the reckoning of a recipe can read: its product, its mats and what any recipe makes them of. Its
+-- stamp changes only with a new price of one of them or when the live price of one runs out (P.LIVE_AGE).
+local needs = {}
+function Cr.ResetMakes() makes, needs = nil, {} end
+local function Needs(r)
+  local l = needs[r.spell]
+  if l and l.r == r then return l end
+  l = { r = r }
+  local seen = {}
+  local function take(id, depth)
+    if (seen[id] or 99) <= depth then return end
+    if not seen[id] then l[#l + 1] = id end
+    seen[id] = depth
+    if depth >= 8 then return end -- (the list and Unit together look 7 deep)
+    for _, x in ipairs(Cr.MakesItem(id) or {}) do for _, g in ipairs(x.reag) do take(g[1], depth + 1) end end
+  end
+  if r.item then take(r.item, 0) end
+  for _, g in ipairs(r.reag) do take(g[1], 1) end
+  if type(r.spell) == "number" then needs[r.spell] = l end
+  return l
+end
+function Cr.ItemStamp(r)
+  local sum, live = 0, 0
+  for _, id in ipairs(Needs(r)) do
+    sum = sum + (ns.itemVer[id] or 0)
+    if ns.liveBook and ns.liveBook[id] and ns.Prices.Live(id) then live = live + 1 end
+  end
+  return sum .. ":" .. live
+end
 -- (24.11.2026, Runde 5) every item a recipe makes or takes (the data's and the learned ones): what of the bags the craft
 -- lists can depend on (MemoKey, Cr.BagSig). Read once after the login as a job ("Rezeptdaten", pause between recipes:
 -- the first reading of all recipes took some ms), anew when the recipes change (Cr.CraftItemsForget).
@@ -1072,9 +1129,22 @@ function Cr.AhExpect(r, vendor, low, count)
   if not price then return dem end
   local net = D.AfterCut(math.floor(price * count + 0.5), P.Cut())
   local dep = vendor > 0 and D.Deposit(vendor, 1, (ns.POST_HOURS and ns.POST_HOURS[ns.Opt("postDur")]) or 24) or 0
-  local back = math.max(0, vendor - dep)
-  return dem, math.floor(dem.rate * net + (1 - dem.rate) * back + 0.5)
+  -- (Daniel 25.12.2026: "das herstellen arkanitbarren immer negativ profit ... obwohl mats günstiger als VK waren") what did
+  -- not sell at once counted as sold to the vendor: 5 of 10 bars sold, the other half at 50s each, so a bar of 24g was
+  -- "worth" 12g. Nobody does that: it is posted again. The rate is that of one posting; up to AH_TRIES of them, each
+  -- failed one costs the deposit, and only what is left then goes to the vendor. The best number of tries counts, so what
+  -- hardly sells (or brings more at the vendor) is as it was.
+  local p = math.max(0, math.min(1, dem.rate or 0))
+  local best, open, lost = nil, 1, 0
+  for _ = 1, Cr.AH_TRIES do
+    open = open * (1 - p)
+    lost = lost + open
+    local e = (1 - open) * net + open * vendor - lost * dep
+    if not best or e > best then best = e end
+  end
+  return dem, math.max(0, math.floor(best + 0.5))
 end
+Cr.AH_TRIES = 5
 
 -- the crafts for the AH the demand allows (dem.qty pieces), nil without demand numbers
 function Cr.AhCrafts(r, dem)
@@ -1305,14 +1375,15 @@ function Cr.RoomCrafts(r, pause, tidy)
   local free = tidy and tidyAll or ns.FreeSlots()
   local bags = tidy and {} or ns.Bags()
   local st0 = ns.Prices.Store()
-  local sig = { r.spell, free, tidy and ("t" .. tidyN) or (ns.NormalBags()), ns.coreVer or 0, Cr.BagSig(), ns.Prices.ver or 0, ns.liveVer or 0, st0 and st0.t or 0,
+  local rec = tidy and ns.db.shopNoHave -- nothing of the bags, the mail or the bank counts then
+  local sig = { r.spell, free, tidy and ("t" .. tidyN) or (ns.NormalBags()), rec and ("r" .. ns.recVer) or ns.coreVer or 0, rec and "" or Cr.BagSig(), ns.Prices.allVer, Cr.ItemStamp(r), st0 and st0.t or 0,
     ns.db.shopNoHave and 1 or 0, tostring(Cr.assume), tostring(Cr.assumeChar) }
   for _, g in ipairs(r.reag) do sig[#sig + 1] = bags[g[1]] or 0 end
   sig[#sig + 1] = bags[r.item] or 0
   local key = table.concat(sig, "|")
   local slotKey = tidy and (r.spell .. "|tidy") or r.spell
   local c = roomCache[slotKey]
-  if c and c.key == key and GetTime() - c.at < ((c.unsure or ns.bagCacheOff) and 5 or 60) then return c.n, c.unsure end
+  if c and c.key == key and GetTime() - c.at < ((c.unsure or ns.bagCacheOff) and 5 or rec and 1800 or 60) then return c.n, c.unsure end
   local guess = c and c.n
   local unsure, named = {}, {}
   local function St(id, dflt)
@@ -1423,7 +1494,7 @@ function Cr.Runs(v)
     local stack = select(6, ns.ItemInfo(v.r.item)) or 20
     n = math.max(1, math.ceil(stack / Cr.Avg(v.r)))
   end
-  local be = Cr.Breakeven(v.r, v.mode)
+  local be = Cr.Breakeven(v.r, v.mode, nil, true)
   if be and be.best and be.best > 0 then n = math.min(n, be.best) end
   if v.mode == "ah" and v.dem then n = math.min(n, math.max(1, Cr.AhCrafts(v.r, v.dem) or 1)) end
   return math.max(1, n)
@@ -1439,12 +1510,11 @@ function Cr.JobSet(spell, runs)
   -- 320 auf 300 runtergesetzt"; gewählt "Liste setzt Auftrag") the job of the Herstellfenster follows the list's number:
   -- it stands at exactly that many still to make, an old rest goes. A purchase after it with the same number changes
   -- nothing more (JobAdd).
-  local t = Cr.JobTable and Cr.JobTable()
-  local j = t and t[spell]
+  local j = Cr.JobGet and Cr.JobGet(spell)
   if j then
     j.runs, j.list, j.madeAt = (j.made or 0) + runs, runs, j.made or 0
     j.t = time()
-    if ns.Touch then ns.Touch() end
+    if ns.Touch then ns.Touch(true) end
   end
 end
 
@@ -1693,12 +1763,17 @@ function Cr.ShoppingList(entries, grouped)
     if not tot and offers and n > offers then return false end
     return true
   end
+  -- (25.12.2026) what a step makes over its need (a craft gives 3, 1 was needed) is there for the rows after it; counted
+  -- with the least a craft gives
+  local spare = {}
   local function add(id, total, depth, unit, src, via, forVia)
     local held = fixedNow and 0 or math.min(total, math.max(0, left[id] or 0))
     left[id] = (left[id] or 0) - held
     local way = fixedNow and 0 or math.min(total - held, math.max(0, wayLeft[id] or 0))
     wayLeft[id] = (wayLeft[id] or 0) - way
-    local need = total - held - way
+    local extra = fixedNow and 0 or math.min(total - held - way, spare[id] or 0)
+    spare[id] = (spare[id] or 0) - extra
+    local need = total - held - way - extra
     -- (Daniel 24.11.2026: "will ich manchmal aus faulheit direkt das fertige produkt kaufen nicht erst herstellen",
     -- gewählt "Je Zeile" und "Nur dieser Einkauf") an item marked by right click is bought ready, whatever making it
     -- would save: vendor or AH, no mats below. readyEach: what one made would cost, for the row's words.
@@ -1766,7 +1841,7 @@ function Cr.ShoppingList(entries, grouped)
       u, short, live, none, limU = AhPrice(id, need)
       unit = u or unit
     end
-    local e = { id = id, total = total, held = held, way = way > 0 and way or nil, need = need, depth = depth, src = need == 0 and (held < total and "mail" or "stock") or src, unit = unit,
+    local e = { id = id, total = total, held = held, way = way > 0 and way or nil, need = need, depth = depth, src = need == 0 and (way > 0 and "mail" or "stock") or src, extra = extra > 0 and extra or nil, unit = unit,
       cost = (src ~= "craft" and unit) and unit * need or nil, maxUnit = unit and math.max((limU or unit) + 2, math.ceil((limU or unit) * 1.25)) or nil, via = via,
       short = short or nil, live = live or nil, none = none or nil, timeBuy = timeBuy,
       forItem = headItem, forRuns = headRuns, forVia = forVia, forSpell = headSpell,
@@ -1815,6 +1890,8 @@ function Cr.ShoppingList(entries, grouped)
         add(g[1], g[2] * crafts, depth + 1, u, s2 or "ah", via2, id)
       end
       headSpell, headRuns = keepS, keepR
+      local over = crafts * (via.min or via.count or 1) - need
+      if over > 0 and not fixedNow then spare[id] = (spare[id] or 0) + over end
     end
   end
   -- the sources now, not those of the moment the row was chosen (a vendor visited since, a fresh scan)
@@ -1891,13 +1968,13 @@ end
 -- the bags' own changes leave it; dataVer otherwise
 local function BeKey(r, mode)
   local st = ns.Prices.Store()
-  return table.concat({ r.spell, mode or "", st and st.t or 0, ns.Prices.ver or 0, ns.liveVer or 0, ns.db.shopNoHave and 1 or 0,
-    ns.db.shopNoHave and ("c" .. (ns.coreVer or 0)) or (ns.dataVer or 0), tostring(Cr.assume), tostring(Cr.assumeChar) }, "|")
+  return table.concat({ r.spell, mode or "", st and st.t or 0, ns.Prices.allVer, Cr.ItemStamp(r), ns.db.shopNoHave and 1 or 0,
+    ns.db.shopNoHave and (mode == "vendor" and ("r" .. ns.recVer) or ("c" .. (ns.coreVer or 0))) or (ns.dataVer or 0), tostring(Cr.assume), tostring(Cr.assumeChar) }, "|")
 end
 local function BeKept(r, mode)
   local c = beCache[BeSlot(r, mode)]
   -- (16.11.2026) kept while nothing it is made of changed (dataVer); the tests change the bags without events: 5 s there
-  if c and c.key == BeKey(r, mode) and GetTime() - c.at < (ns.bagCacheOff and 5 or 600) then return c end
+  if c and c.key == BeKey(r, mode) and GetTime() - c.at < (ns.bagCacheOff and 5 or 1800) then return c end
 end
 function Cr.ProfitAt(r, mode, n, head)
   local worth = r and n and n > 0 and Cr.CraftWorth(r, mode)
@@ -1918,12 +1995,21 @@ end
 
 -- (24.11.2026, Runde 5: 24 calls avg 10.9, up to 19 ms in one slice on the laptop) pause: inside a job a slice may end
 -- before each count worked out anew (each is a shopping list); nil works it out at once
-function Cr.Breakeven(r, mode, pause)
+-- (25.12.2026) quick: without res.zero (from where the run loses), a third of the work and only the detail lines name it;
+-- worked out with the first call that wants it
+function Cr.Breakeven(r, mode, pause, quick)
   local worth = r and Cr.CraftWorth(r, mode)
   if not worth then return nil end
   local key = BeKey(r, mode)
   local c = BeKept(r, mode)
-  if c then return c.res end
+  if c and c.worth == worth then
+    if c.zero and not quick then
+      local f = c.zero
+      c.zero = nil
+      c.res.zero, c.res.short, c.res.src = f(pause)
+    end
+    return c.res
+  end
   local seen, anyLive, shortAt = {}, false, nil
   local revenue = Revenue(r, mode, worth)
   local function P(n)
@@ -1951,6 +2037,8 @@ function Cr.Breakeven(r, mode, pause)
     if not bv or v > bv then bi, bv = i, v end
     if shortAt then break end
     if bv and v < 0 and bv > 0 and i > bi + 3 then break end
+    -- (25.12.2026) it loses at every count and more with more of them: it was tried up to 5000 crafts
+    if bv <= 0 and g >= 20 and i > bi + 3 then break end
   end
   if not bi then beCache[BeSlot(r, mode)] = { key = key, at = GetTime(), res = nil, seen = seen, worth = worth } return nil end
   local lo, hi = grid[math.max(1, bi - 1)], grid[math.min(#grid, bi + 1)]
@@ -1964,28 +2052,35 @@ function Cr.Breakeven(r, mode, pause)
   local best, gain = grid[bi], bv
   for k = lo, hi do local v = P(k) if v and v > gain then best, gain = k, v end end
   -- the run as a whole turns into a loss: past best the first n with a profit under 0
-  local zero
-  if gain > 0 then
-    local a, b
-    for _, g in ipairs(grid) do
-      if g > best then
-        local v = P(g)
-        if v and v < 0 then b = g break end
-        a = g
+  local function Zero(p2)
+    pause = p2
+    local zero
+    if gain > 0 then
+      local a, b
+      for _, g in ipairs(grid) do
+        if g > best then
+          local v = P(g)
+          if v and v < 0 then b = g break end
+          a = g
+        end
+      end
+      if b then
+        a = a or best
+        while b - a > 1 do
+          local m = math.floor((a + b) / 2)
+          local v = P(m)
+          if v and v < 0 then b = m else a = m end
+        end
+        zero = b
       end
     end
-    if b then
-      a = a or best
-      while b - a > 1 do
-        local m = math.floor((a + b) / 2)
-        local v = P(m)
-        if v and v < 0 then b = m else a = m end
-      end
-      zero = b
-    end
+    return zero, shortAt, anyLive and "live" or "scan"
   end
+  local open = gain > 0 and quick
+  local zero
+  if not open then zero = Zero(pause) end
   local res = { best = gain > 0 and best or 0, gain = gain, zero = zero, short = shortAt, src = anyLive and "live" or "scan", worth = worth }
-  beCache[BeSlot(r, mode)] = { key = key, at = GetTime(), res = res, seen = seen, worth = worth }
+  beCache[BeSlot(r, mode)] = { key = key, at = GetTime(), res = res, seen = seen, worth = worth, zero = open and Zero or nil }
   return res
 end
 
@@ -2017,7 +2112,7 @@ function Cr.Run(v, k)
     -- (Daniel 25.11.2026) the room of the tidied bags (Cr.RoomCrafts tidy), every mat bought
     local room = Cr.RoomCrafts(r, nil, true)
     if room then caps[#caps + 1] = { math.floor(room * k), "Platz" } end
-    local be = Cr.Breakeven(r, "vendor")
+    local be = Cr.Breakeven(r, "vendor", nil, true)
     if not be then return nil end
     caps[#caps + 1] = { be.best or 0, "Preis" }
     local n, limit = math.huge, nil
@@ -2043,7 +2138,7 @@ function Cr.RunsOf(v, pause)
     p2()
     ns.TryPaused(p2, function(p) return Cr.RoomCrafts(v.r, p, true) end)
     p2()
-    ns.TryPaused(p2, function(p) return Cr.Breakeven(v.r, "vendor", p) end)
+    ns.TryPaused(p2, function(p) return Cr.Breakeven(v.r, "vendor", p, true) end)
     ns.db.shopNoHave = keep
     pause()
   end
@@ -2265,7 +2360,34 @@ local function JobTable()
   ns.db.jobs = type(ns.db.jobs) == "table" and ns.db.jobs or {}
   return ns.db.jobs
 end
-Cr.JobTable = JobTable -- (Cr.SetRuns, above)
+-- (25.12.2026) two characters that both make it shared one job: what one made counted down the other's. Then each has its
+-- own (ProfitdonDB.jobsBy[char]); a job nobody has started (bought by the bank character) stays common, the first who crafts
+-- takes it. A recipe only one character makes stays in the common table as before.
+local function MyJobs()
+  ns.db.jobsBy = type(ns.db.jobsBy) == "table" and ns.db.jobsBy or {}
+  local me = ns.Me()
+  ns.db.jobsBy[me] = type(ns.db.jobsBy[me]) == "table" and ns.db.jobsBy[me] or {}
+  return ns.db.jobsBy[me]
+end
+local function TwoMake(spell)
+  if not Cr.IKnow(spell) then return false end
+  local me, realm = ns.Me(), ns.Realm()
+  for char, c in pairs(ns.db.crafts or {}) do
+    if char ~= me and type(c) == "table" and type(c.known) == "table" and c.known[spell] and char:sub(-#realm) == realm then return true end
+  end
+  return false
+end
+local function JobGet(spell) return MyJobs()[spell] or JobTable()[spell] end
+local function JobPut(spell, j)
+  local mine, all = MyJobs(), JobTable()
+  if j and TwoMake(spell) then
+    if all[spell] == j then all[spell] = nil end
+    mine[spell] = j
+  elseif j then all[spell], mine[spell] = j, nil
+  elseif mine[spell] then mine[spell] = nil
+  else all[spell] = nil end
+end
+Cr.JobGet = JobGet -- (Cr.JobSet, above)
 function Cr.JobAdd(spell, runs, mode)
   if type(spell) ~= "number" or not Cr.Recipe(spell) then return end -- a Favor crate ("favor:<id>") is no recipe
   -- (Daniel 15.11.2026, Durchsicht der Rechnungen: 100 gekauft, 60 hergestellt, noch einmal für 80 gekauft: "Rest plus
@@ -2273,8 +2395,7 @@ function Cr.JobAdd(spell, runs, mode)
   -- Every mat of one list calls this with the same number: no crafts since and the same number changes nothing; another
   -- number without crafts since replaces the last round's share. j.list: the list's number of the last round, j.madeAt:
   -- made when it was set.
-  local t = JobTable()
-  local j = t[spell]
+  local j = JobGet(spell)
   runs = max1(runs)
   if not j then j = { made = 0, runs = runs, list = runs, madeAt = 0 }
   else
@@ -2300,10 +2421,10 @@ function Cr.JobAdd(spell, runs, mode)
   end
   j.t = time()
   if mode then j.mode = mode end
-  t[spell] = j
+  JobPut(spell, j)
   return j
 end
-function Cr.JobRemove(spell) if ns.db then JobTable()[spell] = nil end end
+function Cr.JobRemove(spell) if ns.db then JobPut(spell, nil) end end
 function Cr.JobMade(spell)
   -- (25.12.2026) crafts of a step for another product count for that one: 10 Rough Blasting Powder as a job of its own were
   -- "done" after the powder for the dynamite
@@ -2314,11 +2435,12 @@ function Cr.JobMade(spell)
     if now - (lc.tick or lc.t or now) <= (r and Cr.Time(r) or 3) + 15 then lc.tick, lc.left = now, lc.left - 1 return end
     lc.step = nil
   end
-  local j = ns.db and JobTable()[spell]
+  local j = ns.db and JobGet(spell)
   if not j then return end
   j.made = (j.made or 0) + 1
+  JobPut(spell, j)
   if j.made >= j.runs then
-    JobTable()[spell] = nil
+    JobPut(spell, nil)
     -- (Daniel 16.11.2026, Bild beim Händler nach 610 Stonescale Oil: "Mats kaufen: 610× Leaded Vial ... das sollte nach
     -- dem 1. mal einkaufen abgehakt sein") all of it made: the recipe is no longer the chosen one, nothing is bought again
     -- the same for an entry of "Skillen" of this character: made, off the list
@@ -2334,7 +2456,7 @@ function Cr.JobMade(spell)
 end
 -- the crafts of a job still to make, nil without a job
 function Cr.JobLeft(spell)
-  local j = ns.db and JobTable()[spell]
+  local j = ns.db and JobGet(spell)
   return j and math.max(0, (j.runs or 0) - (j.made or 0)) or nil
 end
 -- the jobs of this character, oldest first: { spell, r, runs (still to make), mode }
@@ -2342,8 +2464,11 @@ function Cr.Jobs()
   local out = {}
   if not ns.db then return out end
   local now = time()
-  for spell, j in pairs(JobTable()) do
-    if now - (j.t or 0) > Cr.JOB_DAYS * 86400 then JobTable()[spell] = nil
+  local all = {}
+  for spell, j in pairs(JobTable()) do all[spell] = j end
+  for spell, j in pairs(MyJobs()) do all[spell] = j end
+  for spell, j in pairs(all) do
+    if now - (j.t or 0) > Cr.JOB_DAYS * 86400 then JobPut(spell, nil)
     else
       local r = Cr.Recipe(spell)
       if r and Cr.IKnow(spell) then out[#out + 1] = { spell = spell, r = r, runs = math.max(1, j.runs - (j.made or 0)), mode = j.mode, t = j.t or 0 } end

@@ -1,5 +1,16 @@
 # Profitdon
 
+## 0.2.91
+- Gewinn im AH: Was beim ersten Einstellen nicht weggeht, zählt jetzt als erneut eingestellt (bis zu fünfmal, mit Einstellgebühr) statt als zum Händlerpreis verkauft. Arkanitbarren und andere teure Ware standen dadurch im Minus, obwohl die Mats billiger waren als der Verkaufspreis.
+- Listen: Nach einem neuen Preis oder einem Kauf wird nur noch neu gerechnet, was davon abhängt. Bei offenem Fenster und außerhalb des Kampfes bekommt die Rechnung mehr Zeit je Bild.
+- Kaufen: Die Ergebnisliste im AH ruckelt beim Suchen und Neuzeichnen nicht mehr. "Mehr" behält die gewählte Zeile.
+- Kaufen: Ist das AH beschäftigt, wartet die Suche und startet von selbst neu. Bei Einzelstücken wartet die nächste Suche auf die Antwort zum letzten Kauf.
+- Verkaufen: Ein gesperrter Stapel wird von selbst noch einmal angesehen, ein verschobener wiedergefunden. Mehrere Einstellungen kurz nacheinander werden alle richtig gemerkt.
+- Verlernte Berufe verschwinden samt Rezepten. Aufträge und Vermächtnis gelten je Charakter. Reste eines Zwischenschritts zählen für die nächsten Zeilen.
+- Kräuter-, Seelen- und Munitionstaschen zählen nicht mehr als freier Platz für andere Ware.
+- Import: Steht ein Gegenstand doppelt im Text, werden die Mengen addiert. Preise wie "12g50" werden als 12g 50s gelesen.
+- Auswertung: Verkauf und Reparatur im selben Moment werden getrennt gebucht.
+
 ## 0.2.90
 - Writs und Kisten: Ein Klick kauft jetzt höchstens ein Stück statt aller Angebote unter der Grenze. Mehr kaufst du mit einer eingetippten Menge.
 

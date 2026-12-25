@@ -310,7 +310,7 @@ local function DemLines(v, lines)
     add({ "Angebote jetzt", d.supply and ("%d, Vorrat für %s Tage"):format(d.offers, dec(d.supply)) or tostring(d.offers) })
   end
   if d.avg then add({ "Verkauft im Schnitt für", M(d.avg) }) end
-  if v.ahExp then add({ "Erwartet je Craft (Quote, sonst Händler)", M(v.ahExp) .. ", Gewinn " .. MS(v.ahExpProfit) }) end
+  if v.ahExp then add({ "Erwartet je Craft (nicht Verkauftes neu eingestellt)", M(v.ahExp) .. ", Gewinn " .. MS(v.ahExpProfit) }) end
   if v.ahExp and (v.vendor or 0) > 0 then
     local h = (ns.POST_HOURS and ns.POST_HOURS[ns.Opt("postDur")]) or 24
     local share, n = ns.Deals.DepositSeen(h)
@@ -849,7 +849,7 @@ local function Rows()
             if who then srcText = ("herstellen lassen (%s)"):format(Sk.Short(who)) end
           end
           if e.makeSelf then srcText = srcText .. " (gewählt)" end
-          local sub = (e.alt and "oder herstellen: " or "") .. srcText .. (e.crafts and (", %d× herstellen"):format(e.crafts) or "") .. (e.held > 0 and (", %d da"):format(e.held) or "") .. BankBit(e)
+          local sub = (e.alt and "oder herstellen: " or "") .. srcText .. (e.crafts and (", %d× herstellen"):format(e.crafts) or "") .. (e.held > 0 and (", %d da"):format(e.held) or "") .. BankBit(e) .. (e.extra and (", %d vom Herstellen übrig"):format(e.extra) or "")
             .. (e.way and (", %d im Briefkasten"):format(e.way) or "")
           -- (Daniel 25.12.2026, Arcanite Bar) the cooldown of the way to make it, and what it costs ready made
           local function Cd(spell, n)
@@ -2846,8 +2846,20 @@ function ns.AskMoney(title, value, onOk)
     moneyDlg.edit = UI.MoneyBox(moneyDlg.body, { placeholder = "Preis je Stück", onEnter = function() moneyDlg.ok() end })
     moneyDlg.edit:SetPoint("TOPLEFT", moneyDlg.body, "TOPLEFT", 0, -44)
     moneyDlg.edit:SetSize(300, 26)
+    -- (25.12.2026) "12g50": Enter leaves the box first, and the box itself reads only 12g
+    local e = moneyDlg.edit
+    local lost = e.GetScript and e:GetScript("OnEditFocusLost")
+    if e.SetScript then
+      e:SetScript("OnEditFocusLost", function(self, ...)
+        local t = self:GetText()
+        local c = type(t) == "string" and t ~= "" and ns.ParseStart(t)
+        if c then self:SetValue(c) end
+        if lost then lost(self, ...) end
+      end)
+    end
     moneyDlg.ok = function()
-      local c = moneyDlg.edit:GetValue()
+      local t = moneyDlg.edit.GetText and moneyDlg.edit:GetText()
+      local c = type(t) == "string" and t ~= "" and ns.ParseStart(t) or moneyDlg.edit:GetValue()
       moneyDlg:Hide()
       if moneyDlg.onOk then ns.Try(moneyDlg.onOk, c and c >= 1 and c or nil) end
     end

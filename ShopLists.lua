@@ -347,6 +347,7 @@ end
 function SL.Import(id, text)
   if not SL.Get(id) then return nil end
   local res, idx = { added = 0, changed = 0, missing = {} }, nil
+  local sum = {} -- (25.12.2026) the same item in two lines of the text: both numbers together, not the last one
   for line in (tostring(text or "") .. "\n"):gmatch("(.-)\r?\n") do
     local p = SL.ParseLine(line)
     if p then
@@ -360,9 +361,15 @@ function SL.Import(id, text)
         kind = "item"
       end
       local e, had
-      if key then e, had = SL.Add(id, kind, key, p.n, p.fixed) end
+      local k = key and kind .. ":" .. key
+      local twice = k and sum[k]
+      if key then
+        sum[k] = (sum[k] or 0) + p.n
+        e, had = SL.Add(id, kind, key, sum[k], p.fixed)
+      end
       if e then
-        if had then e.fixed = p.fixed or nil res.changed = res.changed + 1 else res.added = res.added + 1 end
+        if twice then e.fixed = e.fixed or p.fixed or nil
+        elseif had then e.fixed = p.fixed or nil res.changed = res.changed + 1 else res.added = res.added + 1 end
       else
         res.missing[#res.missing + 1] = p.name or Trim(line)
       end
