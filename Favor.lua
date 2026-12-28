@@ -334,7 +334,7 @@ end
 
 local function ThisQuest()
   local id = GetQuestID and ns.Num(ns.Call(GetQuestID))
-  local title = GetTitleText and ns.Call(GetTitleText)
+  local title = ns.Str(GetTitleText and ns.Call(GetTitleText))
   if id and F.TURNIN[id] then return id end
   if title and F.TITLES[title] then return title end
 end

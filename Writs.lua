@@ -275,7 +275,7 @@ function Wr.OnQuestComplete()
   local q = GetQuestID and ns.Num(ns.Call(GetQuestID))
   if not (q and Wr.Is(q)) then pending = nil return end
   local m, x, y = Here()
-  pending = { q = q, npc = ns.Call(UnitName, "npc"), m = m, x = x, y = y }
+  pending = { q = q, npc = ns.Str(ns.Call(UnitName, "npc")), m = m, x = x, y = y }
 end
 
 function Wr.OnTurnedIn(quest)

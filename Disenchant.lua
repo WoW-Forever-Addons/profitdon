@@ -437,8 +437,8 @@ local function ReadLoot()
   local n = ns.Num(ns.Call(GetNumLootItems)) or 0
   local loot, any = {}, false
   for i = 1, n do
-    local link = ns.Call(GetLootSlotLink, i)
-    local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+    local link = ns.Str(ns.Call(GetLootSlotLink, i))
+    local id = link and tonumber(link:match("item:(%d+)"))
     local _, _, q = ns.Call(GetLootSlotInfo, i)
     if id then loot[id] = (loot[id] or 0) + (ns.Num(q) or 1) any = true end
   end

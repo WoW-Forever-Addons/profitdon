@@ -25,7 +25,7 @@ local function Here()
 end
 
 local function ItemAt(i)
-  local link = ns.Call(GetMerchantItemLink, i)
+  local link = ns.Str(ns.Call(GetMerchantItemLink, i))
   local id = link and tonumber(link:match("item:(%d+)"))
   local info = C_MerchantFrame and ns.Call(C_MerchantFrame.GetItemInfo, i)
   if type(info) ~= "table" and GetMerchantItemInfo then
@@ -39,7 +39,7 @@ local function Learn()
   local n = ns.Num(ns.Call(GetMerchantNumItems)) or 0
   if n == 0 then return end
   ns.db.buy = ns.db.buy or {}
-  local name = ns.Call(UnitName, "npc") or "?"
+  local name = ns.Str(ns.Call(UnitName, "npc")) or "?"
   local map, x, y = Here()
   local barter = ns.Prices.Barter()
   for i = 1, n do

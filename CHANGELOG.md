@@ -1,5 +1,8 @@
 # Profitdon
 
+## 0.2.95
+- Fehler am Reparaturbot behoben ("a secret string value" in Skill.lua und Merchant.lua): Gibt das Spiel den Namen oder die Kennung eines Händlers nur verdeckt heraus, liest Profitdon dessen Preise jetzt ohne den Namen mit, statt abzubrechen.
+
 ## 0.2.94
 - "Für Händler" und Berufe "An Händler" rechnen nur mit dem Händlerpreis. Bringt ein Rezept dort Verlust, im Auktionshaus aber Gewinn (Arkanitbarren), steht das jetzt grün in der Zeile, zum Beispiel "im AH +6g 53s".
 

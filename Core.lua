@@ -257,6 +257,13 @@ function ns.Num(v)
   return v
 end
 
+-- (Daniel 28.12.2026, Field Repair Bot 74A: "attempt to index local 'guid' (a secret string value") a name, GUID or link
+-- the game hands out as a secret has type "string" but must not be matched, compared, joined or saved: nil then
+function ns.Str(v)
+  if type(v) ~= "string" or issecret(v) then return nil end
+  return v
+end
+
 function ns.After(sec, fn)
   if rawget(_G, "DonMonitorDB") then NoteWhere(fn, 2) end
   if C_Timer and C_Timer.After then C_Timer.After(sec, function() ns.Try(fn) end) else ns.Try(fn) end
@@ -382,7 +389,7 @@ function ns.FixRealmKeys(later)
 end
 ns.OnInit(function() ns.FixRealmKeys(true) end)
 -- the character key: first name and realm (Profitdon keeps only the scan wait per character)
-function ns.Me() return (ns.Call(UnitName, "player") or "?") .. "-" .. ns.Realm() end
+function ns.Me() return (ns.Str(ns.Call(UnitName, "player")) or "?") .. "-" .. ns.Realm() end
 
 -- how many of an item the bags hold (not locked)
 function ns.BagCount(id)

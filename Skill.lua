@@ -311,10 +311,10 @@ Sk.Note = Note
 function Sk.ReadLoot()
   local n = ns.Num(ns.Call(GetNumLootItems)) or 0
   for i = 1, n do
-    local link = ns.Call(GetLootSlotLink, i)
-    local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+    local link = ns.Str(ns.Call(GetLootSlotLink, i))
+    local id = link and tonumber(link:match("item:(%d+)"))
     if id and IsRecipe(id) then
-      local guid = GetLootSourceInfo and ns.Call(GetLootSourceInfo, i)
+      local guid = ns.Str(GetLootSourceInfo and ns.Call(GetLootSourceInfo, i))
       local kind, num = "z", 0
       if type(guid) == "string" then
         local typ = guid:match("^(%a+)")
@@ -322,7 +322,7 @@ function Sk.ReadLoot()
         kind = (typ == "Creature" or typ == "Vehicle") and "d" or typ == "GameObject" and "o" or typ == "Item" and "c" or "z"
       end
       local name
-      if kind == "d" and ns.Call(UnitGUID, "target") == guid then name = ns.Call(UnitName, "target") end
+      if kind == "d" and ns.Str(ns.Call(UnitGUID, "target")) == guid then name = ns.Str(ns.Call(UnitName, "target")) end
       if kind == "c" or kind == "z" then num = 0 end
       local once = id .. "|" .. tostring(guid)
       if not looted[once] then
@@ -337,12 +337,12 @@ end
 function Sk.ReadMerchant()
   local n = ns.Num(ns.Call(GetMerchantNumItems)) or 0
   if n == 0 then return end
-  local guid = ns.Call(UnitGUID, "npc")
-  local npc = type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or 0
-  local name = ns.Call(UnitName, "npc") or ""
+  local guid = ns.Str(ns.Call(UnitGUID, "npc"))
+  local npc = guid and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or 0
+  local name = ns.Str(ns.Call(UnitName, "npc")) or ""
   for i = 1, n do
-    local link = ns.Call(GetMerchantItemLink, i)
-    local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+    local link = ns.Str(ns.Call(GetMerchantItemLink, i))
+    local id = link and tonumber(link:match("item:(%d+)"))
     if id and IsRecipe(id) then
       local info = C_MerchantFrame and ns.Call(C_MerchantFrame.GetItemInfo, i)
       local price, ext
@@ -372,8 +372,8 @@ ns.On("MERCHANT_SHOW", function() ns.Try(Sk.ReadMerchant) end)
 local byName
 local function ServiceSpell(i, name)
   local Cr = ns.Crafts
-  local link = GetTrainerServiceItemLink and ns.Call(GetTrainerServiceItemLink, i)
-  local item = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+  local link = ns.Str(GetTrainerServiceItemLink and ns.Call(GetTrainerServiceItemLink, i))
+  local item = link and tonumber(link:match("item:(%d+)"))
   if item then
     local hit, n = nil, 0
     for spell, d in pairs(ns.CRAFTS or {}) do

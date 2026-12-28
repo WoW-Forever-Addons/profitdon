@@ -636,7 +636,7 @@ function R.Page(parent, redraw, kit)
     local sum = R.Summary()
     self.showStart = (sum.start == nil) or self.editStart
     if self.showStart then self.coins:SetValue(sum.start or sum.gold) end
-    local name = ns.Call(UnitName, "player") or "?"
+    local name = ns.Str(ns.Call(UnitName, "player")) or "?"
     if sum.start then
       self.hero:SetData({ kicker = ("%s: Gewinn seit %s, Startkapital %s"):format(name, date("%d.%m. %H:%M", sum.since), ns.Money(sum.start)),
         title = MS(sum.profit), plainCase = true, value = MS(sum.perDay), label = "je Tag im Schnitt",

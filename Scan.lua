@@ -498,7 +498,7 @@ local issecret = issecretvalue or function() return false end
 
 local function NewRaw()
   local own = {}
-  own[ns.Call(UnitName, "player") or "?"] = true
+  own[ns.Str(ns.Call(UnitName, "player")) or "?"] = true
   -- (Durchsicht 15.11.2026) the other characters of the account on this realm are own offers too: a scan with A kept B's
   -- auctions as the market, the next scan with B left them out, and they counted as sold (Market.Update)
   local realm = "-" .. (ns.Realm and ns.Realm() or "")
