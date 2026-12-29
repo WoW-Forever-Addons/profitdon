@@ -1,5 +1,12 @@
 # Profitdon
 
+## 0.2.97
+- Daten neu: Rezepte, Lernstufen, Händlerpreise, Writs und Startpreise aus All The Things vom 29.12., ForeverDB 0.95.0, Spielstand 71619 und euren Aufnahmen.
+
+## 0.2.96
+- Einkaufsliste: "x im Briefkasten" blieb stehen, wenn du die Post geholt hast, ohne dass Profitdon es mitbekam (zum Beispiel am anderen Rechner). Öffnest du den Briefkasten, gleicht Profitdon die Angabe jetzt mit dem ab, was wirklich drin liegt.
+- Kaufen: Lehnt das Spiel einen Klick ab ("tried to call the protected function"), wartet der Knopf nicht mehr auf eine Antwort, die nie kommt. Es wurde nichts gekauft, und du kannst gleich nochmal klicken.
+
 ## 0.2.95
 - Fehler am Reparaturbot behoben ("a secret string value" in Skill.lua und Merchant.lua): Gibt das Spiel den Namen oder die Kennung eines Händlers nur verdeckt heraus, liest Profitdon dessen Preise jetzt ohne den Namen mit, statt abzubrechen.
 

@@ -705,6 +705,56 @@ function ns.OnWaySettle()
   wayPrev = bags
 end
 ns.On("BAG_UPDATE_DELAYED", function() ns.OnWaySettle() end) -- (22.11.2026) handlers run in ns.Try already
+-- (Daniel 29.12.2026, Bild "5 da, 5 im Briefkasten": "es liegen nur 5 in der bank nicht briefkasten") what is on the way is
+-- only a note of the purchase, and mail taken while this copy of the addon did not see it (the other computer, the addon
+-- off) left it standing for 30 days. The open mailbox knows: an entry holds at most what really lies there. Not when the
+-- inbox is only shown in part or an attachment is not readable, and not for a purchase of the last WAY_FRESH seconds (its
+-- mail may not be in the list yet). Read WAY_WAIT s after the last change, so the bags have counted what was just taken.
+ns.WAY_FRESH, ns.WAY_WAIT = 120, 1
+function ns.InboxItems()
+  if type(GetInboxItem) ~= "function" then return nil end
+  local n, total = ns.Call(GetInboxNumItems)
+  n, total = ns.Num(n), ns.Num(total)
+  if not n or (total and total > n) then return nil end
+  local out = {}
+  for i = 1, n do
+    local want = ns.Num((select(8, ns.Call(GetInboxHeaderInfo, i)))) or 0
+    local slot, seen = 1, 0
+    while seen < want and slot <= 16 do
+      local _, id, _, count = ns.Call(GetInboxItem, i, slot)
+      id = ns.Num(id)
+      if id then seen = seen + 1 out[id] = (out[id] or 0) + (ns.Num(count) or 1) end
+      slot = slot + 1
+    end
+    if seen < want then return nil end
+  end
+  return out
+end
+function ns.OnWayCheck()
+  if not ns.db then return end
+  local t = ns.OnWay()
+  if not next(t) then return end
+  local box = ns.InboxItems()
+  if not box then return end
+  local changed
+  for id, e in pairs(t) do
+    local there = box[id] or 0
+    if e.q > there and time() - (e.t or 0) > ns.WAY_FRESH then
+      changed = true
+      if there > 0 then e.q = there else t[id] = nil end
+    end
+  end
+  if changed then ns.Touch(true) if ns.Refresh then ns.Refresh() end end
+end
+local mailOpen, mailTok = false, nil
+ns.On("MAIL_SHOW", function() mailOpen = true end)
+ns.On("MAIL_CLOSED", function() mailOpen, mailTok = false, nil end)
+ns.On("MAIL_INBOX_UPDATE", function()
+  if not mailOpen then return end
+  local tok = {}
+  mailTok = tok
+  ns.After(ns.WAY_WAIT, function() if mailOpen and mailTok == tok then ns.OnWayCheck() end end)
+end)
 
 -- (25.12.2026) free slots of a bag and what it takes: a herb, soul or ammo bag (family not 0) is no room for other goods
 function ns.BagFree(bag)

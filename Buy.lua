@@ -718,6 +718,25 @@ local function SendConfirm(total)
   local e, kind = B.entry, B.kind
   Again(0.3, e, kind) -- waits for the answer (ComWaiting), then the next search at once
 end
+-- (Daniel 29.12.2026, Bild "AddOn 'Profitdon' tried to call the protected function 'UNKNOWN()'", at a click on Kaufen) the
+-- game can refuse the purchase call although the button was clicked: it raises no error then, only this event, while the
+-- call runs. Without it the bar waited for an answer that never comes. Nothing was sent: the plan stays, click again.
+-- What was called is kept as the fact "blocked" (/profit diag, SavedVariables): the message itself does not name it.
+local calling, blocked
+local function Guarded(name, f, ...)
+  calling, blocked = name, nil
+  local ok = pcall(f, ...)
+  calling = nil
+  return ok and not blocked, blocked
+end
+local function OnBlocked(event, addon, func)
+  if ns.Str(addon) ~= "Profitdon" then return end
+  if calling then blocked = true end
+  ns.Fact("blocked", ("%s: %s, Aufruf %s, Kaufen %s"):format(event, ns.Str(func) or "?", calling or "unbekannt", tostring(B.state)))
+end
+ns.On("ADDON_ACTION_BLOCKED", OnBlocked)
+ns.On("ADDON_ACTION_FORBIDDEN", OnBlocked)
+local REFUSED = "Das Spiel hat den Klick nicht angenommen, nichts gekauft. Nochmal klicken."
 function ns.BuyNow()
   local p = B.plan
   -- (25.12.2026) the price rose between the search and the click: the game's quote stands, one more click takes it
@@ -749,15 +768,21 @@ function ns.BuyNow()
     ns.After(1, notify)
   elseif p.commodity then
     B.state, B.msg = "quote", "Preis wird bestätigt..."
-    ns.Call(ns.AH.StartCommoditiesPurchase, B.id, p.qty)
-    if B.state == "quote" then QuoteWatch(p) end
+    local _, no = Guarded("StartCommoditiesPurchase", ns.AH.StartCommoditiesPurchase, B.id, p.qty)
+    if no then B.state, B.msg = "ready", REFUSED
+    elseif B.state == "quote" then QuoteWatch(p) end
   elseif asked and asked ~= B.id then
     -- another item was searched since (live check, profession scan): the purchase would go nowhere
     ns.Select(B.entry, B.kind, true)
     B.msg = "Angebote werden neu geladen, gleich nochmal klicken."
   else
     B.state = "buying"
-    local ok = pcall(ns.AH.PlaceBid, p.auctionID, p.price)
+    local ok, no = Guarded("PlaceBid", ns.AH.PlaceBid, p.auctionID, p.price)
+    if no then
+      B.state, B.msg = "ready", REFUSED
+      notify()
+      return
+    end
     if ok then
       Park()
       waiting = { id = B.id, qty = p.qty, cost = p.price, kind = B.kind, auctionID = p.auctionID, t = GetTime(), money = ns.Num(ns.Call(GetMoney)) }
