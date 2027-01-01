@@ -1,5 +1,9 @@
 # Profitdon
 
+## 0.2.98
+
+- **Hinweis auf eine neuere Version:** beim Spielstart steht einmal eine Zeile im Chat, wenn ein anderer Spieler eine neuere Version von Profitdon hat. Ein Schalter in den Optionen stellt das ab.
+
 ## 0.2.97
 - Daten neu: Rezepte, Lernstufen, Händlerpreise, Writs und Startpreise aus All The Things vom 29.12., ForeverDB 0.95.0, Spielstand 71619 und euren Aufnahmen.
 

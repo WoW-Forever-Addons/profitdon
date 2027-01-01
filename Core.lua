@@ -4,6 +4,8 @@ ns.Style = LibStub("DonCore-1.0"):Get("Style", 3) -- shared kit from DonCore (Li
 -- (ns.BuildSettings with ownWindow, Window.lua) and the shared look option (ns.LookOption)
 local addonName = ADDON
 LibStub("DonCore-1.0"):Get("Settings", 1):Attach(addonName, ns)
+-- (01.01.2027) DonCore's version note keeps its switch and the version heard with the other options (db.opt)
+function ns.VersionDB() return ns.db and ns.db.opt end
 
 ---------------------------------------------------------------------------
 -- Profitdon (Daniel 06.11.2026: "ein lightweight addon, das sich genau auf die sachen konzentriert, die er macht",

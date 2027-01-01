@@ -2678,6 +2678,11 @@ if Opt then
     items[#items + 1] = ns.LookOption({ addon = "Profitdon", note = "Wirkt nach /reload." })
     main[#main + 1] = "blizzLook"
   end
+  -- (01.01.2027) the note at the start of the game when a newer version is out (DonCore Settings 9, module Version)
+  if ns.VersionOption then
+    items[#items + 1] = ns.VersionOption({ addon = "Profitdon" })
+    main[#main + 1] = "versionNote"
+  end
   if ns.MinimapOption then
     items[#items + 1] = ns.MinimapOption({ name = "Minimap-Knopf zeigen", tip = "Profitdons Knopf am Rand der Minimap." })
     main[#main + 1] = "minimapButton"
